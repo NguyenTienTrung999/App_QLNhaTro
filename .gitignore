@@ -1,0 +1,26 @@
+# Python
+**/__pycache__/
+**/*.pyc
+backend/venv/
+backend/.env
+backend/notifications.json
+
+# Node / Frontend
+**/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# IDE / Editor / Tools
+.vscode/
+.idea/
+.claude/
+.cursor/
+.agents/
+.trellis/
+skills-lock.json
+
+# Logs
+*.log
