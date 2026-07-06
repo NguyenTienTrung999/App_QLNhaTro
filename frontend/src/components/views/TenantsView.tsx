@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Plus, Search, Eye, Receipt, User, ArrowLeft, ChevronRight, FileText, Download, ArrowRight, ShieldCheck, Edit, Trash2, AlertCircle, Loader2, Check, Home } from 'lucide-react'
+import { Plus, Search, Eye, Receipt, User, ArrowLeft, ChevronRight, FileText, Download, ArrowRight, ShieldCheck, Edit, Trash2, AlertCircle, Loader2, Check, Home, X, Calendar, CreditCard, DollarSign, CheckCircle2, Clock } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 import { TenantFormModal } from '../modals/TenantFormModal'
 
@@ -41,6 +41,14 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create')
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null)
+
+  // Selected invoice for detail modal (inside tenant detail view)
+  const [selectedInvoice, setSelectedInvoice] = useState<any | null>(null)
+  const [isInvoiceDetailOpen, setIsInvoiceDetailOpen] = useState(false)
+  const [updatingInvoiceStatus, setUpdatingInvoiceStatus] = useState(false)
+  const [invoiceModalMessage, setInvoiceModalMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [invoicePaymentMethod, setInvoicePaymentMethod] = useState<'transfer' | 'cash'>('transfer')
+  const [invoiceAmountPaidInput, setInvoiceAmountPaidInput] = useState('')
 
   // Custom Confirmation Dialog State
   const [confirmModal, setConfirmModal] = useState<{
@@ -97,7 +105,7 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
 
       const { data: invoicesData } = await supabase
         .from('invoices')
-        .select('*')
+        .select('*, rooms(name), tenants(full_name, phone)')
         .eq('tenant_id', tenantId)
         .order('billing_month', { ascending: false })
 
@@ -244,6 +252,198 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
       return d.toLocaleDateString('vi-VN')
     } catch {
       return 'N/A'
+    }
+  }
+
+  const getContractProgress = (contract: any) => {
+    if (!contract || !contract.start_date) return { percent: 0, statusText: 'N/A', statusClass: 'bg-slate-100 text-slate-500' }
+    
+    const start = new Date(contract.start_date).getTime()
+    const end = contract.end_date ? new Date(contract.end_date).getTime() : null
+    const now = new Date().getTime()
+    
+    if (isNaN(start)) {
+      return { percent: 0, statusText: 'N/A', statusClass: 'bg-slate-100 text-slate-500' }
+    }
+    
+    if (now < start) {
+      return { percent: 0, statusText: 'Chưa bắt đầu', statusClass: 'bg-yellow-50 text-yellow-600 border border-yellow-100' }
+    }
+    
+    if (!end) {
+      return { percent: 100, statusText: 'Vô thời hạn', statusClass: 'bg-emerald-50 text-emerald-600 border border-emerald-100' }
+    }
+    
+    if (isNaN(end)) {
+      return { percent: 0, statusText: 'N/A', statusClass: 'bg-slate-100 text-slate-500' }
+    }
+    
+    if (now >= end) {
+      return { percent: 100, statusText: 'Đã hết hạn', statusClass: 'bg-rose-50 text-rose-500 border border-rose-100' }
+    }
+    
+    const total = end - start
+    const elapsed = now - start
+    const percent = Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)))
+    
+    return { 
+      percent, 
+      statusText: 'Đang diễn ra', 
+      statusClass: 'bg-sky-50 text-[#4EA8DE] border-sky-200' 
+    }
+  }
+
+
+  const getPaymentReliability = (invoices: any[]) => {
+    if (!invoices || invoices.length === 0) {
+      return { text: 'Chưa có lịch sử', class: 'text-slate-500 font-bold' }
+    }
+    const unpaid = invoices.filter(inv => inv.status !== 'paid')
+    if (unpaid.length === 0) {
+      return { text: 'Rất tốt (Excellent)', class: 'text-emerald-600 font-bold' }
+    } else if (unpaid.length === 1) {
+      return { text: 'Tốt (Good)', class: 'text-sky-600 font-bold' }
+    } else if (unpaid.length === 2) {
+      return { text: 'Khá (Fair)', class: 'text-yellow-600 font-bold' }
+    } else {
+      return { text: 'Cần chú ý (Warning)', class: 'text-rose-600 font-bold' }
+    }
+  }
+
+  const getInvoiceStatus = (inv: any): string => {
+    const paidAmount = Number(inv.amount_paid || 0)
+    const total = Number(inv.total_amount || 0)
+
+    if (inv.status === 'paid' || paidAmount >= total) return 'paid'
+    if (paidAmount > 0 && paidAmount < total) return 'partially_paid'
+
+    if (!inv.created_at) return 'unpaid'
+    
+    try {
+      const createdDate = new Date(inv.created_at)
+      const now = new Date()
+      createdDate.setHours(0, 0, 0, 0)
+      now.setHours(0, 0, 0, 0)
+      
+      const diffTime = now.getTime() - createdDate.getTime()
+      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24))
+      
+      if (diffDays >= 5) {
+        return 'overdue'
+      } else if (diffDays >= 3) {
+        return 'almost_expired'
+      }
+    } catch (e) {
+      console.error(e)
+    }
+    return 'unpaid'
+  }
+
+  const getQty = (curr: number, prev: number) => Math.max(0, curr - prev)
+
+  const handleOpenInvoiceDetail = (inv: any) => {
+    setSelectedInvoice(inv)
+    setInvoicePaymentMethod(inv.payment_method || 'transfer')
+    setInvoiceAmountPaidInput(inv.amount_paid !== undefined ? String(inv.amount_paid) : '')
+    setInvoiceModalMessage(null)
+    setIsInvoiceDetailOpen(true)
+  }
+
+  const handleSaveInvoicePayment = async (invoiceId: string) => {
+    if (!selectedInvoice) return
+    setUpdatingInvoiceStatus(true)
+    try {
+      const paidVal = Number(invoiceAmountPaidInput || 0)
+      const totalVal = Number(selectedInvoice.total_amount || 0)
+      
+      let computedStatus = 'unpaid'
+      if (paidVal >= totalVal) {
+        computedStatus = 'paid'
+      } else if (paidVal > 0) {
+        computedStatus = 'partially_paid'
+      }
+      
+      const today = new Date().toISOString().split('T')[0]
+      const updateData: any = {
+        amount_paid: paidVal,
+        status: computedStatus,
+        payment_date: (computedStatus === 'paid' || computedStatus === 'partially_paid') ? today : null,
+        payment_method: (computedStatus === 'paid' || computedStatus === 'partially_paid') ? invoicePaymentMethod : null
+      }
+
+      const { error } = await supabase
+        .from('invoices')
+        .update(updateData)
+        .eq('id', invoiceId)
+
+      if (error) throw error
+
+      if (computedStatus === 'paid') {
+        const roomName = selectedInvoice?.rooms?.name || 'N/A'
+        const tenantName = selectedInvoice?.tenants?.full_name || 'Khách thuê'
+        window.dispatchEvent(new CustomEvent('app-notification', {
+          detail: {
+            type: 'payment',
+            title: 'Khách đóng tiền phòng!',
+            message: `Khách thuê ${tenantName} đã đóng tiền đủ cho phòng ${roomName}.`,
+            invoiceId: invoiceId
+          }
+        }))
+      }
+
+      // Refresh invoice list for current tenant
+      if (selectedTenantId) {
+        await loadTenantDetails(selectedTenantId)
+      }
+      
+      // Update selectedInvoice state locally to keep modal UI updated
+      setSelectedInvoice((prev: any) => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          ...updateData
+        }
+      })
+      
+      setInvoiceModalMessage({ type: 'success', text: 'Ghi nhận thanh toán thành công!' })
+      setTimeout(() => setInvoiceModalMessage(null), 3000)
+    } catch (err: any) {
+      setInvoiceModalMessage({ type: 'error', text: `Lỗi cập nhật thanh toán: ${err.message}` })
+    } finally {
+      setUpdatingInvoiceStatus(false)
+    }
+  }
+
+  const handleDeleteInvoice = async (invoiceId: string) => {
+    if (!confirm('Bạn có chắc chắn muốn xóa hóa đơn này không?')) return
+
+    try {
+      const { error } = await supabase.from('invoices').delete().eq('id', invoiceId)
+      if (error) throw error
+      setIsInvoiceDetailOpen(false)
+      setSelectedInvoice(null)
+      if (selectedTenantId) {
+        await loadTenantDetails(selectedTenantId)
+      }
+    } catch (err: any) {
+      alert(`Lỗi xóa hóa đơn: ${err.message}`)
+    }
+  }
+
+  const handleExportInvoicePDF = async (inv: any) => {
+    const api = (window as any).pywebview?.api
+    if (!api) {
+      alert('Tính năng xuất PDF chỉ hoạt động khi chạy ứng dụng desktop.')
+      return
+    }
+    try {
+      const result = await api.export_invoice_pdf(inv)
+      if (result?.status === 'cancelled') return
+      if (result?.error) {
+        alert(`Lỗi xuất PDF: ${result.error}`)
+      }
+    } catch (err: any) {
+      alert(`Lỗi: ${err.message}`)
     }
   }
 
@@ -433,23 +633,28 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
                   <section className="bg-white rounded-3xl border border-slate-200/80 p-6 shadow-sm">
                     <h3 className="font-bold text-sm text-slate-900 mb-4 font-body-sm">Tiến trình hợp đồng</h3>
                     <div className="space-y-4">
-                      <div className="relative pt-1">
-                        <div className="flex mb-2 items-center justify-between">
-                          <div>
-                            <span className="text-[10px] font-bold inline-block py-1 px-2.5 uppercase rounded-full text-[#1D3557] bg-slate-100">
-                              Đang diễn ra
-                            </span>
+                      {(() => {
+                        const progress = getContractProgress(activeTenantContract);
+                        return (
+                          <div className="relative pt-1">
+                            <div className="flex mb-2 items-center justify-between">
+                              <div>
+                                <span className={`text-[10px] font-bold inline-block py-1 px-2.5 uppercase rounded-full ${progress.statusClass}`}>
+                                  {progress.statusText}
+                                </span>
+                              </div>
+                              <div className="text-right">
+                                <span className="text-xs font-bold text-[#4EA8DE]">
+                                  {progress.percent}%
+                                </span>
+                              </div>
+                            </div>
+                            <div className="overflow-hidden h-2 mb-4 text-xs flex rounded bg-slate-100">
+                              <div className="shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-[#4EA8DE] transition-all duration-500" style={{width: `${progress.percent}%`}}></div>
+                            </div>
                           </div>
-                          <div className="text-right">
-                            <span className="text-xs font-bold text-[#4EA8DE]">
-                              66%
-                            </span>
-                          </div>
-                        </div>
-                        <div className="overflow-hidden h-2 mb-4 text-xs flex rounded bg-slate-100">
-                          <div className="shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-[#4EA8DE] transition-all duration-500" style={{width: '66%'}}></div>
-                        </div>
-                      </div>
+                        );
+                      })()}
                       <div className="grid grid-cols-2 gap-4 text-xs">
                         <div className="p-3 bg-slate-50/50 rounded-xl border border-slate-100">
                           <p className="text-[10px] font-bold text-slate-400 uppercase mb-0.5">Ngày bắt đầu</p>
@@ -467,12 +672,21 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
                     <h3 className="font-bold text-sm text-slate-900 mb-4 font-body-sm">Đánh giá & Chỉ số</h3>
                     <div className="space-y-3 text-xs">
                       <div className="flex items-center justify-between py-2 border-b border-slate-100">
-                        <span className="text-slate-500">Số lần yêu cầu sửa chữa</span>
-                        <span className="font-bold text-slate-800">02 lần</span>
+                        <span className="text-slate-500">Số lần thanh toán</span>
+                        <span className="font-bold text-slate-800">{activeTenantInvoices.filter(inv => inv.status === 'paid').length} lần</span>
+                      </div>
+                      <div className="flex items-center justify-between py-2 border-b border-slate-100">
+                        <span className="text-slate-500">Số lần nợ</span>
+                        <span className="font-bold text-rose-500">{activeTenantInvoices.filter(inv => inv.status !== 'paid').length} lần</span>
                       </div>
                       <div className="flex items-center justify-between py-2 border-b border-slate-100">
                         <span className="text-slate-500">Độ tin cậy thanh toán</span>
-                        <span className="font-bold text-emerald-600">Rất tốt (Excellent)</span>
+                        {(() => {
+                          const reliability = getPaymentReliability(activeTenantInvoices);
+                          return (
+                            <span className={reliability.class}>{reliability.text}</span>
+                          );
+                        })()}
                       </div>
                       <div className="flex items-center justify-between py-2">
                         <span className="text-slate-500">Đăng ký tạm trú</span>
@@ -483,14 +697,10 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
                 </div>
               )}
 
-              {/* Payment History Table */}
+              {/* Invoices List Table */}
               <section className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
                 <div className="px-6 py-4 flex items-center justify-between border-b border-slate-100">
-                  <h3 className="font-bold text-base text-slate-900 font-body-sm">Lịch sử đóng tiền phòng</h3>
-                  <button className="text-xs font-bold text-[#4EA8DE] hover:underline flex items-center gap-1">
-                    Xem chi tiết sổ cái
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                  <h3 className="font-bold text-base text-slate-900 font-body-sm">Danh sách hóa đơn</h3>
                 </div>
                 <div className="overflow-x-auto">
                   {activeTenantInvoices.length > 0 ? (
@@ -501,7 +711,7 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
                           <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wider">Kỳ hóa đơn</th>
                           <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wider">Tổng tiền</th>
                           <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wider">Trạng thái</th>
-                          <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wider text-right">Tải về</th>
+                          <th className="px-6 py-3 font-semibold text-xs uppercase tracking-wider text-right">Thao tác</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -513,16 +723,53 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
                               {Number(inv.total_amount || 0).toLocaleString('vi-VN')}đ
                             </td>
                             <td className="px-6 py-4">
-                              <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                inv.status === 'paid'
-                                  ? 'bg-emerald-50 text-emerald-600'
-                                  : 'bg-rose-50 text-rose-500'
-                              }`}>
-                                {inv.status === 'paid' ? 'Đã đóng' : 'Chưa đóng'}
-                              </span>
+                              {(() => {
+                                const s = getInvoiceStatus(inv)
+                                return (
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                                      s === 'paid'
+                                        ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                                        : s === 'partially_paid'
+                                        ? 'bg-amber-50 text-amber-600 border border-amber-200'
+                                        : s === 'almost_expired'
+                                        ? 'bg-orange-50 text-orange-600 border border-orange-200'
+                                        : s === 'unpaid'
+                                        ? 'bg-rose-50 text-rose-500 border border-rose-100'
+                                        : 'bg-rose-50 text-rose-700 border border-rose-150'
+                                    }`}
+                                  >
+                                    {s === 'paid' ? (
+                                      <CheckCircle2 className="h-3 w-3" />
+                                    ) : (
+                                      <Clock className="h-3 w-3" />
+                                    )}
+                                    {s === 'paid'
+                                      ? 'Đã thu đủ'
+                                      : s === 'partially_paid'
+                                      ? 'Nợ một phần'
+                                      : s === 'almost_expired'
+                                      ? 'Sắp trễ hạn'
+                                      : s === 'unpaid'
+                                      ? 'Chưa đóng'
+                                      : 'Quá hạn'}
+                                  </span>
+                                )
+                              })()}
                             </td>
-                            <td className="px-6 py-4 text-right">
-                              <button className="p-1.5 text-slate-400 hover:text-primary rounded-lg transition-colors">
+                            <td className="px-6 py-4 text-right space-x-2">
+                              <button 
+                                onClick={() => handleOpenInvoiceDetail(inv)}
+                                className="p-1.5 text-slate-400 hover:text-[#1D3557] rounded-lg hover:bg-slate-50 transition-colors"
+                                title="Xem chi tiết / Ghi nhận thu tiền"
+                              >
+                                <Eye className="h-4.5 w-4.5" />
+                              </button>
+                              <button 
+                                onClick={() => handleExportInvoicePDF(inv)}
+                                className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-slate-50 transition-colors"
+                                title="Tải về hóa đơn PDF"
+                              >
                                 <Download className="h-4.5 w-4.5" />
                               </button>
                             </td>
@@ -789,6 +1036,265 @@ export const TenantsView: React.FC<{ onSelectBilling?: (tenantId: string) => voi
                 }`}
               >
                 {confirmModal.showCancel === false ? 'Đã hiểu' : 'Xác nhận'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invoice Detail Modal */}
+      {isInvoiceDetailOpen && selectedInvoice && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 animate-backdrop-in">
+          <div className="bg-white rounded-3xl w-full max-w-2xl shadow-[0_25px_60px_rgba(0,0,0,0.15)] border border-slate-100 overflow-hidden animate-content-in flex flex-col max-h-[90vh]">
+            
+            {/* Modal Header */}
+            <div className="bg-[#1D3557] px-6 py-4 flex items-center justify-between text-white flex-shrink-0">
+              <div className="flex items-center gap-2">
+                <FileText className="h-5 w-5 text-[#4EA8DE]" />
+                <h3 className="font-bold text-lg">Hóa đơn phòng {selectedInvoice.rooms?.name} — Kỳ {selectedInvoice.billing_month}</h3>
+              </div>
+              <button onClick={() => setIsInvoiceDetailOpen(false)} className="p-1 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition-colors">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {invoiceModalMessage && (
+              <div className="px-6 pt-4">
+                <div
+                  className={`p-3 rounded-xl text-center text-xs font-bold border transition-all ${
+                    invoiceModalMessage.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-100 text-emerald-800'
+                      : 'bg-rose-50 border-rose-100 text-rose-800'
+                  }`}
+                >
+                  {invoiceModalMessage.text}
+                </div>
+              </div>
+            )}
+
+            {/* Modal Content - Scrollable */}
+            <div className="p-6 space-y-6 overflow-y-auto flex-1 text-slate-700">
+              
+              {/* Receipt Layout Card */}
+              <div className="border border-slate-200/80 rounded-2xl p-5 bg-slate-50/50 space-y-4 shadow-[0_4px_12px_rgba(0,0,0,0.01)]">
+                
+                {/* Invoice Top Details */}
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <p className="text-[10px] text-slate-400 uppercase font-semibold">Khách thuê</p>
+                    <p className="font-bold text-slate-800">{selectedInvoice.tenants?.full_name || 'N/A'}</p>
+                    <p className="text-xs text-slate-500 font-medium">SĐT: {selectedInvoice.tenants?.phone || 'N/A'}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] text-slate-400 uppercase font-semibold">Trạng thái hiện tại</p>
+                    {(() => {
+                      const s = getInvoiceStatus(selectedInvoice)
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold mt-1 ${
+                            s === 'paid'
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : s === 'partially_paid'
+                              ? 'bg-amber-50 text-amber-600'
+                              : 'bg-rose-50 text-rose-600'
+                          }`}
+                        >
+                          {s === 'paid' 
+                            ? 'Đã thu đủ' 
+                            : s === 'partially_paid' 
+                            ? 'Nợ một phần' 
+                            : 'Chưa thanh toán'}
+                        </span>
+                      )
+                    })()}
+                  </div>
+                </div>
+
+                {/* Bill details Table */}
+                <div className="border-t border-slate-200 pt-4 space-y-3">
+                  <div className="flex justify-between text-xs text-slate-400 uppercase font-bold tracking-wider pb-1">
+                    <span>Khoản mục</span>
+                    <span>Thành tiền</span>
+                  </div>
+                  
+                  {/* Rent */}
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-600">Tiền phòng cơ bản</span>
+                    <span className="font-mono text-slate-800 font-semibold">{Number(selectedInvoice.base_rent || 0).toLocaleString('vi-VN')}đ</span>
+                  </div>
+
+                  {/* Electricity */}
+                  <div className="flex justify-between text-sm">
+                    <div className="text-slate-600 flex flex-col">
+                      <span>Tiền điện</span>
+                      <span className="text-[11px] text-slate-400">
+                        Chỉ số: {selectedInvoice.electricity_prev} → {selectedInvoice.electricity_curr} ({getQty(selectedInvoice.electricity_curr, selectedInvoice.electricity_prev)} kWh x {Number(selectedInvoice.electricity_price).toLocaleString('vi-VN')}đ)
+                      </span>
+                    </div>
+                    <span className="font-mono text-slate-800 font-semibold">
+                      {(getQty(selectedInvoice.electricity_curr, selectedInvoice.electricity_prev) * selectedInvoice.electricity_price).toLocaleString('vi-VN')}đ
+                    </span>
+                  </div>
+
+                  {/* Water */}
+                  <div className="flex justify-between text-sm">
+                    <div className="text-slate-600 flex flex-col">
+                      <span>Tiền nước</span>
+                      <span className="text-[11px] text-slate-400">
+                        Chỉ số: {selectedInvoice.water_prev} → {selectedInvoice.water_curr} ({getQty(selectedInvoice.water_curr, selectedInvoice.water_prev)} m3 x {Number(selectedInvoice.water_price).toLocaleString('vi-VN')}đ)
+                      </span>
+                    </div>
+                    <span className="font-mono text-slate-800 font-semibold">
+                      {(getQty(selectedInvoice.water_curr, selectedInvoice.water_prev) * selectedInvoice.water_price).toLocaleString('vi-VN')}đ
+                    </span>
+                  </div>
+
+                  {/* Internet */}
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-600">Phí Internet (Cố định)</span>
+                    <span className="font-mono text-slate-800 font-semibold">{Number(selectedInvoice.internet_price).toLocaleString('vi-VN')}đ</span>
+                  </div>
+
+                  {/* Cleaning */}
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-600">Phí vệ sinh & Rác thải</span>
+                    <span className="font-mono text-slate-800 font-semibold">{Number(selectedInvoice.cleaning_price).toLocaleString('vi-VN')}đ</span>
+                  </div>
+
+                  {/* Old Debt */}
+                  {Number(selectedInvoice.old_debt || 0) > 0 && (
+                    <div className="flex justify-between text-sm p-2 bg-amber-50 rounded-xl text-amber-800 border border-amber-100">
+                      <span className="font-semibold text-amber-700">Nợ cũ cộng dồn</span>
+                      <span className="font-mono font-bold">+{Number(selectedInvoice.old_debt).toLocaleString('vi-VN')}đ</span>
+                    </div>
+                  )}
+
+                  {/* Total */}
+                  <div className="flex justify-between border-t border-slate-200 pt-3 text-sm font-semibold">
+                    <span className="text-slate-600">Tổng hóa đơn</span>
+                    <span className="font-mono text-slate-800">{Number(selectedInvoice.total_amount).toLocaleString('vi-VN')}đ</span>
+                  </div>
+
+                  {/* Amount Paid */}
+                  <div className="flex justify-between text-sm font-semibold text-emerald-600">
+                    <span>Đã thanh toán</span>
+                    <span className="font-mono">-{Number(selectedInvoice.amount_paid || 0).toLocaleString('vi-VN')}đ</span>
+                  </div>
+
+                  {/* Remaining Debt */}
+                  <div className="flex justify-between border-t border-slate-300 pt-3 text-base font-bold">
+                    <span className="text-slate-800">Dư nợ còn lại</span>
+                    <span className="font-mono text-[#1D3557]">
+                      {Math.max(0, Number(selectedInvoice.total_amount) - Number(selectedInvoice.amount_paid || 0)).toLocaleString('vi-VN')}đ
+                    </span>
+                  </div>
+                </div>
+
+                {/* Paid Info if payment existed */}
+                {selectedInvoice.status === 'paid' && (
+                  <div className="border-t border-slate-200 pt-4 text-xs space-y-1 bg-emerald-50/50 -mx-5 -mb-4 p-4 rounded-b-2xl">
+                    <div className="flex justify-between">
+                      <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5" />
+                        Ngày thanh toán:
+                      </span>
+                      <span className="font-mono text-slate-700 font-semibold">{selectedInvoice.payment_date}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                        <CreditCard className="h-3.5 w-3.5" />
+                        Phương thức:
+                      </span>
+                      <span className="font-semibold text-slate-700">
+                        {selectedInvoice.payment_method === 'transfer' ? 'Chuyển khoản' : 'Tiền mặt'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Status Update Control Panel */}
+              <div className="border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h4 className="text-xs font-bold text-[#1D3557] uppercase tracking-wider flex items-center gap-1.5">
+                  <DollarSign className="h-4 w-4 text-[#4EA8DE]" />
+                  Ghi nhận thu tiền
+                </h4>
+
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-slate-500">Số tiền khách đã trả *</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        value={invoiceAmountPaidInput}
+                        onChange={(e) => setInvoiceAmountPaidInput(e.target.value)}
+                        placeholder="Nhập số tiền đã nhận..."
+                        className="flex-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/10 text-slate-800 font-semibold font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceAmountPaidInput(String(selectedInvoice.total_amount))}
+                        className="px-3.5 py-2 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-100 hover:bg-emerald-100/80 transition-all shrink-0"
+                      >
+                        Trả đủ 100%
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-100">
+                    <span className="font-semibold text-slate-500 uppercase">Hình thức thanh toán:</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInvoicePaymentMethod('transfer')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                          invoicePaymentMethod === 'transfer'
+                            ? 'bg-[#1D3557] text-white border-[#1D3557] shadow-sm'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Chuyển khoản
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInvoicePaymentMethod('cash')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                          invoicePaymentMethod === 'cash'
+                            ? 'bg-[#1D3557] text-white border-[#1D3557] shadow-sm'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Tiền mặt
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSaveInvoicePayment(selectedInvoice.id)}
+                    disabled={updatingInvoiceStatus}
+                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all mt-2"
+                  >
+                    {updatingInvoiceStatus ? 'Đang lưu...' : 'Lưu thông tin thanh toán'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="bg-slate-50 px-6 py-4 flex items-center justify-between border-t border-slate-100 flex-shrink-0">
+              <button
+                onClick={() => handleDeleteInvoice(selectedInvoice.id)}
+                className="flex items-center gap-1.5 px-3 py-2 border border-rose-200 text-rose-600 rounded-xl text-xs font-bold hover:bg-rose-50 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+                Xóa hóa đơn này
+              </button>
+              <button
+                onClick={() => setIsInvoiceDetailOpen(false)}
+                className="px-5 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-sm font-semibold transition-all"
+              >
+                Đóng lại
               </button>
             </div>
           </div>

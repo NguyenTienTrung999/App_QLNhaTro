@@ -30,11 +30,16 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
   const [revenuePeriod, setRevenuePeriod] = useState<'month' | 'year' | 'custom'>('month')
   const [customStart, setCustomStart] = useState('2026-01')
   const [customEnd, setCustomEnd] = useState('2026-06')
+  const [financePeriod, setFinancePeriod] = useState<'month' | 'year' | 'custom'>('month')
+  const [financeStart, setFinanceStart] = useState('2026-01')
+  const [financeEnd, setFinanceEnd] = useState('2026-06')
   const [allInvoices, setAllInvoices] = useState<any[]>([])
   const [activities, setActivities] = useState<any[]>([])
   
   const [recentPayments, setRecentPayments] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [hoveredPoint, setHoveredPoint] = useState<{ x: number; y: number; val: number; label: string } | null>(null)
+  const [allExpenses, setAllExpenses] = useState<any[]>([])
 
   // Modal State
   const [activeModal, setActiveModal] = useState<'room' | 'zone' | 'tenant' | null>(null)
@@ -72,6 +77,7 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
 
       const { data: invoicesData } = await supabase.from('invoices').select('total_amount, amount_paid, billing_month, payment_date, created_at, status')
       const { data: expensesData } = await supabase.from('expenses').select('amount, expense_date')
+      if (expensesData) setAllExpenses(expensesData)
 
       let monthRev = 0
       let monthCollectedOnTime = 0
@@ -87,7 +93,7 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
       if (invoicesData && invoicesData.length > 0) {
         setAllInvoices(invoicesData)
         invoicesData.forEach(inv => {
-          const paid = Number(inv.amount_paid || 0)
+          const paid = inv.status === 'paid' ? (Number(inv.amount_paid || 0) || Number(inv.total_amount || 0)) : Number(inv.amount_paid || 0)
           const total = Number(inv.total_amount || 0)
           const bm = inv.billing_month || ''
           const payDate = inv.payment_date || ''
@@ -217,6 +223,91 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
       .reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0)
   }
 
+  const getSelectedStats = () => {
+    let filteredExps: any[] = []
+    const now = new Date()
+    const currentYear = now.getFullYear()
+    const currentMonthNum = now.getMonth() + 1
+    const currentMonthStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}`
+
+    if (financePeriod === 'month') {
+      filteredExps = allExpenses.filter(exp => (exp.expense_date || '').startsWith(currentMonthStr))
+    } else if (financePeriod === 'year') {
+      filteredExps = allExpenses.filter(exp => (exp.expense_date || '').startsWith(String(currentYear)))
+    } else {
+      filteredExps = allExpenses.filter(exp => {
+        const expMonth = (exp.expense_date || '').substring(0, 7)
+        return expMonth >= financeStart && expMonth <= financeEnd
+      })
+    }
+
+    let revenue = 0
+    let collectedOnTime = 0
+    let collectedDebt = 0
+    let debt = 0
+    let outflow = 0
+
+    allInvoices.forEach(inv => {
+      const paid = inv.status === 'paid' ? (Number(inv.amount_paid || 0) || Number(inv.total_amount || 0)) : Number(inv.amount_paid || 0)
+      const total = Number(inv.total_amount || 0)
+      const bm = inv.billing_month || ''
+      const payDate = inv.payment_date || ''
+
+      if (financePeriod === 'month') {
+        if (payDate.startsWith(currentMonthStr)) {
+          revenue += paid
+          if (bm === currentMonthStr) {
+            collectedOnTime += paid
+          } else if (bm < currentMonthStr) {
+            collectedDebt += paid
+          }
+        }
+        if (bm === currentMonthStr) {
+          debt += Math.max(0, total - paid)
+        }
+      } else if (financePeriod === 'year') {
+        if (payDate.startsWith(String(currentYear))) {
+          revenue += paid
+          if (bm.startsWith(String(currentYear))) {
+            collectedOnTime += paid
+          } else {
+            collectedDebt += paid
+          }
+        }
+        if (bm.startsWith(String(currentYear))) {
+          debt += Math.max(0, total - paid)
+        }
+      } else {
+        const payMonth = payDate.substring(0, 7)
+        if (payMonth && payMonth >= financeStart && payMonth <= financeEnd) {
+          revenue += paid
+          if (bm >= financeStart && bm <= financeEnd) {
+            collectedOnTime += paid
+          } else {
+            collectedDebt += paid
+          }
+        }
+        if (bm >= financeStart && bm <= financeEnd) {
+          debt += Math.max(0, total - paid)
+        }
+      }
+    })
+
+    outflow = filteredExps.reduce((sum, exp) => sum + Number(exp.amount || 0), 0)
+    const profit = revenue - outflow
+
+    return { revenue, collectedOnTime, collectedDebt, debt, outflow, profit }
+  }
+
+  const getSelectedPeriodLabel = () => {
+    if (financePeriod === 'month') {
+      const now = new Date()
+      return `tháng này (${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')})`
+    }
+    if (financePeriod === 'year') return `năm nay (${new Date().getFullYear()})`
+    return `khoảng thời gian (${financeStart} đến ${financeEnd})`
+  }
+
   const getActiveRevenue = () => {
     if (revenuePeriod === 'month') return stats.monthRevenue.toLocaleString('vi-VN') + 'đ'
     if (revenuePeriod === 'year') return stats.yearRevenue.toLocaleString('vi-VN') + 'đ'
@@ -299,7 +390,7 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
       const startX = 50
       const endX = 480
       const x = totalPoints > 1 ? startX + ((endX - startX) / (totalPoints - 1)) * idx : 265
-      const y = 160 - (val / maxVal) * 120
+      const y = 150 - (val / maxVal) * 115
       return { cx: x, cy: y, val }
     })
 
@@ -322,7 +413,7 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
 
     const path = getBezierPath(points)
     const gradPath = points.length > 0 
-      ? `${path} L ${points[points.length - 1].cx} 160 L ${points[0].cx} 160 Z`
+      ? `${path} L ${points[points.length - 1].cx} 150 L ${points[0].cx} 150 Z`
       : ''
 
     const unit = maxVal >= 1000000000 ? 'Tỷ VND' : 'Triệu VND'
@@ -343,7 +434,6 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
     )
   }
 
-  const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -461,46 +551,135 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
       </div>
 
       {/* Financial Health Summary */}
-      <div className="bg-white p-6 rounded-[28px] border border-[#E1E2EC] shadow-[0_4px_12px_rgba(0,0,0,0.02)] space-y-4 animate-content-in">
-        <div>
-          <h3 className="font-bold text-base text-[#1C1B1F] flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-[#1D3557]" />
-            Tình hình tài chính tháng này ({currentMonthStr})
-          </h3>
-          <p className="text-xs text-slate-500 font-medium">Đối chiếu thu nhập thực tế, các chi phí vận hành và nợ đọng công nợ còn lại.</p>
-        </div>
+      {(() => {
+        const activeStats = getSelectedStats()
+        return (
+          <div className="bg-white p-6 rounded-[28px] border border-[#E1E2EC] shadow-[0_4px_12px_rgba(0,0,0,0.02)] space-y-4 animate-content-in">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-base text-[#1C1B1F] flex items-center gap-2">
+                  <TrendingUp className="h-5 w-5 text-[#1D3557]" />
+                  Tình hình tài chính {getSelectedPeriodLabel()}
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">Đối chiếu thu nhập thực tế, các chi phí vận hành và nợ đọng công nợ còn lại.</p>
+              </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-2xl space-y-1">
-            <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider">Doanh thu thực thu (THU VÀO)</span>
-            <p className="text-lg font-black text-emerald-700 font-mono">+{stats.monthRevenue.toLocaleString('vi-VN')} đ</p>
-            <div className="text-[9px] text-slate-500 font-semibold space-y-0.5 mt-1 border-t border-emerald-100/50 pt-1">
-              <div className="flex justify-between"><span>Đúng kỳ:</span> <span>{stats.monthCollectedOnTime.toLocaleString('vi-VN')} đ</span></div>
-              <div className="flex justify-between"><span>Thu nợ cũ:</span> <span>{stats.monthCollectedDebt.toLocaleString('vi-VN')} đ</span></div>
+              <div className="flex flex-col items-start sm:items-end gap-2 shrink-0">
+                {/* Period selectors */}
+                <div className="flex bg-[#F3F4FD] p-1 rounded-full text-xs font-bold w-full sm:w-auto shrink-0 border border-[#E1E2EC]/40">
+                  {(['month', 'year', 'custom'] as const).map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setFinancePeriod(p)}
+                      className={`px-4 py-1.5 rounded-full text-center transition-all ${
+                        financePeriod === p
+                          ? 'bg-[#1D3557] text-white shadow-sm'
+                          : 'text-[#49454F] hover:text-[#1C1B1F]'
+                      }`}
+                    >
+                      {p === 'month' ? 'Tháng này' : p === 'year' ? 'Năm nay' : 'Tùy chọn'}
+                    </button>
+                  ))}
+                </div>
+                
+                {/* Custom date range picker */}
+                {financePeriod === 'custom' && (
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-2.5 sm:p-2 text-[11px] font-bold text-slate-600 animate-content-in">
+                    <div className="flex items-center gap-1.5">
+                      <span>Từ:</span>
+                      <select
+                        value={financeStart.split('-')[1]}
+                        onChange={(e) => {
+                          const [y] = financeStart.split('-')
+                          setFinanceStart(`${y}-${e.target.value}`)
+                        }}
+                        className="bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-[#1D3557] py-0.5 px-2 focus:ring-0 focus:border-slate-300 outline-none"
+                      >
+                        {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map(m => (
+                          <option key={m} value={m}>Tháng {parseInt(m)}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={financeStart.split('-')[0]}
+                        onChange={(e) => {
+                          const [_, m] = financeStart.split('-')
+                          setFinanceStart(`${e.target.value}-${m}`)
+                        }}
+                        className="bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-[#1D3557] py-0.5 px-2 focus:ring-0 focus:border-slate-300 outline-none"
+                      >
+                        {Array.from({ length: 17 }, (_, i) => String(2020 + i)).map(y => (
+                          <option key={y} value={y}>Năm {y}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <span className="hidden sm:inline text-slate-300">|</span>
+
+                    <div className="flex items-center gap-1.5">
+                      <span>Đến:</span>
+                      <select
+                        value={financeEnd.split('-')[1]}
+                        onChange={(e) => {
+                          const [y] = financeEnd.split('-')
+                          setFinanceEnd(`${y}-${e.target.value}`)
+                        }}
+                        className="bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-[#1D3557] py-0.5 px-2 focus:ring-0 focus:border-slate-300 outline-none"
+                      >
+                        {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map(m => (
+                          <option key={m} value={m}>Tháng {parseInt(m)}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={financeEnd.split('-')[0]}
+                        onChange={(e) => {
+                          const [_, m] = financeEnd.split('-')
+                          setFinanceEnd(`${e.target.value}-${m}`)
+                        }}
+                        className="bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-[#1D3557] py-0.5 px-2 focus:ring-0 focus:border-slate-300 outline-none"
+                      >
+                        {Array.from({ length: 17 }, (_, i) => String(2020 + i)).map(y => (
+                          <option key={y} value={y}>Năm {y}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-2xl space-y-1">
+                <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider">Doanh thu thực thu (THU VÀO)</span>
+                <p className="text-lg font-black text-emerald-700 font-mono">+{activeStats.revenue.toLocaleString('vi-VN')} đ</p>
+                <div className="text-[9px] text-slate-500 font-semibold space-y-0.5 mt-1 border-t border-emerald-100/50 pt-1">
+                  <div className="flex justify-between"><span>Đúng kỳ:</span> <span>{activeStats.collectedOnTime.toLocaleString('vi-VN')} đ</span></div>
+                  <div className="flex justify-between"><span>Thu nợ cũ:</span> <span>{activeStats.collectedDebt.toLocaleString('vi-VN')} đ</span></div>
+                </div>
+              </div>
+
+              <div className="p-4 bg-rose-50/50 border border-rose-100 rounded-2xl space-y-1">
+                <span className="text-[10px] text-rose-800 font-bold uppercase tracking-wider">Tổng chi phí (CHI RA)</span>
+                <p className="text-lg font-black text-rose-700 font-mono">-{activeStats.outflow.toLocaleString('vi-VN')} đ</p>
+                <p className="text-[9px] text-slate-400 font-medium">Chi bảo trì phòng và vận hành cố định</p>
+              </div>
+
+              <div className="p-4 bg-amber-50/50 border border-amber-100 rounded-2xl space-y-1">
+                <span className="text-[10px] text-amber-800 font-bold uppercase tracking-wider">Công nợ đọng chưa thu</span>
+                <p className="text-lg font-black text-amber-700 font-mono">{activeStats.debt.toLocaleString('vi-VN')} đ</p>
+                <p className="text-[9px] text-slate-400 font-medium">Tiền phòng còn thiếu của các hóa đơn</p>
+              </div>
+
+              <div className="p-4 bg-[#1D3557]/5 border border-[#1D3557]/10 rounded-2xl space-y-1">
+                <span className="text-[10px] text-[#1D3557] font-bold uppercase tracking-wider">Lợi nhuận thực tế thu được</span>
+                <p className={`text-lg font-black font-mono ${activeStats.profit >= 0 ? 'text-[#1D3557]' : 'text-rose-600'}`}>
+                  {activeStats.profit.toLocaleString('vi-VN')} đ
+                </p>
+                <p className="text-[9px] text-slate-400 font-medium">Doanh thu thu vào trừ chi phí thực chi</p>
+              </div>
             </div>
           </div>
-
-          <div className="p-4 bg-rose-50/50 border border-rose-100 rounded-2xl space-y-1">
-            <span className="text-[10px] text-rose-800 font-bold uppercase tracking-wider">Tổng chi phí (CHI RA)</span>
-            <p className="text-lg font-black text-rose-700 font-mono">-{stats.monthOutflow.toLocaleString('vi-VN')} đ</p>
-            <p className="text-[9px] text-slate-400 font-medium">Chi bảo trì phòng và vận hành cố định</p>
-          </div>
-
-          <div className="p-4 bg-amber-50/50 border border-amber-100 rounded-2xl space-y-1">
-            <span className="text-[10px] text-amber-800 font-bold uppercase tracking-wider">Công nợ đọng chưa thu</span>
-            <p className="text-lg font-black text-amber-700 font-mono">{stats.monthDebt.toLocaleString('vi-VN')} đ</p>
-            <p className="text-[9px] text-slate-400 font-medium">Tiền phòng còn thiếu của các hóa đơn</p>
-          </div>
-
-          <div className="p-4 bg-[#1D3557]/5 border border-[#1D3557]/10 rounded-2xl space-y-1">
-            <span className="text-[10px] text-[#1D3557] font-bold uppercase tracking-wider">Lợi nhuận thực tế thu được</span>
-            <p className={`text-lg font-black font-mono ${(stats.monthRevenue - stats.monthOutflow) >= 0 ? 'text-[#1D3557]' : 'text-rose-600'}`}>
-              {(stats.monthRevenue - stats.monthOutflow).toLocaleString('vi-VN')} đ
-            </p>
-            <p className="text-[9px] text-slate-400 font-medium">Doanh thu thu vào trừ chi phí thực chi</p>
-          </div>
-        </div>
-      </div>
+        )
+      })()}
 
       {/* Main Charts & Activity Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -600,94 +779,122 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
           {/* Custom SVG Line Chart */}
           <div className="min-h-[18rem] h-auto w-full flex flex-col items-center justify-center bg-[#F8F9FF] rounded-[20px] p-4 border border-[#E1E2EC]/55">
             <div className="flex-1 w-full relative">
-              <svg viewBox="0 0 500 170" className="w-full h-full">
-                {/* Grid Lines */}
-                <line x1="50" y1="20" x2="480" y2="20" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
-                <line x1="50" y1="70" x2="480" y2="70" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
-                <line x1="50" y1="120" x2="480" y2="120" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
-                <line x1="50" y1="160" x2="480" y2="160" stroke="#79747E" strokeWidth="1.2" />
-                
-                {/* Chart Line Path */}
-                {chartConfig.path && (
-                  <path
-                    d={chartConfig.path}
-                    fill="none"
-                    stroke="#1D3557"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="transition-all duration-500"
-                  />
-                )}
-                
-                {/* Gradient Area under line */}
-                {chartConfig.gradPath && (
-                  <path
-                    d={chartConfig.gradPath}
-                    fill="url(#chartGrad)"
-                    opacity="0.12"
-                    className="transition-all duration-500"
-                  />
-                )}
+               <svg viewBox="0 0 500 190" className="w-full h-full">
+                 {/* Grid Lines */}
+                 <line x1="50" y1="35" x2="480" y2="35" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
+                 <line x1="50" y1="92.5" x2="480" y2="92.5" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
+                 <line x1="50" y1="150" x2="480" y2="150" stroke="#79747E" strokeWidth="1.2" />
+                 
+                 {/* Chart Line Path */}
+                 {chartConfig.path && (
+                   <path
+                     d={chartConfig.path}
+                     fill="none"
+                     stroke="#1D3557"
+                     strokeWidth="1.8"
+                     strokeLinecap="round"
+                     strokeLinejoin="round"
+                     className="transition-all duration-500"
+                   />
+                 )}
+                 
+                 {/* Gradient Area under line */}
+                 {chartConfig.gradPath && (
+                   <path
+                     d={chartConfig.gradPath}
+                     fill="url(#chartGrad)"
+                     opacity="0.12"
+                     className="transition-all duration-500"
+                   />
+                 )}
 
-                {/* Data points */}
-                {chartConfig.points.map((pt, idx) => (
-                  <circle 
-                    key={idx} 
-                    cx={pt.cx} 
-                    cy={pt.cy} 
-                    r="5" 
-                    fill="#4EA8DE" 
-                    stroke="#ffffff" 
-                    strokeWidth="2" 
-                    className="transition-all duration-500 animate-fadeIn"
-                  />
-                ))}
+                 {/* Data points */}
+                 {chartConfig.points.map((pt, idx) => (
+                   <g key={idx} className="cursor-pointer">
+                     {/* Visual circle */}
+                     <circle 
+                       cx={pt.cx} 
+                       cy={pt.cy} 
+                       r="3.5" 
+                       fill="#4EA8DE" 
+                       stroke="#ffffff" 
+                       strokeWidth="1" 
+                       className="transition-all duration-300"
+                     />
+                     {/* Hover target zone */}
+                     <circle 
+                       cx={pt.cx} 
+                       cy={pt.cy} 
+                       r="12" 
+                       fill="transparent" 
+                       onMouseEnter={() => setHoveredPoint({ x: pt.cx, y: pt.cy, val: pt.val, label: chartConfig.labels[idx] })}
+                       onMouseLeave={() => setHoveredPoint(null)}
+                     />
+                   </g>
+                 ))}
 
-                {/* X Axis labels */}
-                {chartConfig.labels.map((lbl, idx) => {
-                  const totalPoints = chartConfig.points.length
-                  const startX = 50
-                  const endX = 480
-                  const x = totalPoints > 1 ? startX + ((endX - startX) / (totalPoints - 1)) * idx : 265
-                  return (
-                    <text 
-                      key={idx} 
-                      x={x} 
-                      y="170" 
-                      fontSize="9" 
-                      fill="#49454F" 
-                      textAnchor="middle" 
-                      className="font-bold font-sans"
-                    >
-                      {lbl}
-                    </text>
-                  )
-                })}
+                 {/* X Axis labels */}
+                 {chartConfig.labels.map((lbl, idx) => {
+                   const totalPoints = chartConfig.points.length
+                   const startX = 50
+                   const endX = 480
+                   const x = totalPoints > 1 ? startX + ((endX - startX) / (totalPoints - 1)) * idx : 265
+                   return (
+                     <text 
+                       key={idx} 
+                       x={x} 
+                       y="172" 
+                       fontSize="9" 
+                       fill="#49454F" 
+                       textAnchor="middle" 
+                       className="font-bold font-sans"
+                     >
+                       {lbl}
+                     </text>
+                   )
+                 })}
 
-                {/* Y Axis labels */}
-                {chartConfig.yLabels.map((lbl, idx) => (
-                  <text 
-                    key={idx} 
-                    x="40" 
-                    y={24 + idx * 50} 
-                    fontSize="9" 
-                    fill="#49454F" 
-                    textAnchor="end" 
-                    fontFamily="sans-serif"
-                    className="font-semibold"
-                  >
-                    {lbl}
-                  </text>
-                ))}
+                 {/* Y Axis labels */}
+                 {chartConfig.yLabels.map((lbl, idx) => {
+                   const labelY = idx === 0 ? 38 : idx === 1 ? 96 : 153
+                   return (
+                     <text 
+                       key={idx} 
+                       x="40" 
+                       y={labelY} 
+                       fontSize="9" 
+                       fill="#49454F" 
+                       textAnchor="end" 
+                       fontFamily="sans-serif"
+                       className="font-semibold"
+                     >
+                       {lbl}
+                     </text>
+                   )
+                 })}
 
-                <defs>
-                  <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#1D3557" />
-                    <stop offset="100%" stopColor="#ffffff" />
-                  </linearGradient>
-                </defs>
-              </svg>
+                 <defs>
+                   <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
+                     <stop offset="0%" stopColor="#1D3557" />
+                     <stop offset="100%" stopColor="#ffffff" />
+                   </linearGradient>
+                 </defs>
+               </svg>
+
+                 {/* Hover Tooltip */}
+                 {hoveredPoint && (
+                   <div
+                     className="absolute z-10 bg-slate-900 text-white text-[10px] font-bold py-1.5 px-2.5 rounded-xl shadow-lg -translate-x-1/2 -translate-y-full pointer-events-none transition-all duration-150 flex flex-col items-center gap-0.5 border border-slate-800"
+                     style={{
+                       left: `${(hoveredPoint.x / 500) * 100}%`,
+                       top: `${(hoveredPoint.y / 190) * 100 - 6}%`
+                     }}
+                   >
+                     <span className="text-[8px] text-slate-400 font-semibold">{hoveredPoint.label}</span>
+                     <span className="text-[#4EA8DE] font-mono whitespace-nowrap">{hoveredPoint.val.toLocaleString('vi-VN')} đ</span>
+                     <div className="absolute bottom-[-4px] left-1/2 -translate-x-1/2 w-2 h-2 bg-slate-900 rotate-45 border-r border-b border-slate-800" />
+                   </div>
+                 )}
             </div>
             
             {/* Unit Label moved to the bottom of the chart card */}

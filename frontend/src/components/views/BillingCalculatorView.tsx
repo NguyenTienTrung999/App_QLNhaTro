@@ -284,13 +284,7 @@ export const BillingCalculatorView: React.FC<Props> = ({ preselectedTenantId, on
   }
 
   return (
-    <div className="space-y-8">
-      {/* View Header */}
-      <div>
-        <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Lập hóa đơn & Tính tiền phòng</h2>
-        <p className="text-slate-500 mt-1">Chọn phòng, nhập chỉ số điện nước cuối kỳ và tính toán tổng cộng hóa đơn hàng tháng</p>
-      </div>
-
+    <div className="space-y-6">
       {message && (
         <div
           className={`p-4 rounded-xl flex items-center gap-3 border text-sm ${

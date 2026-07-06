@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Search, Plus, Trash2, DollarSign, Layers, Wrench, RefreshCw } from 'lucide-react'
+import { Search, Plus, Trash2, DollarSign, Layers, Wrench, RefreshCw, FileText, CheckCircle2, AlertTriangle, Download, X } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 
 interface Expense {
@@ -32,6 +32,16 @@ export const ExpensesView: React.FC = () => {
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [isTaxModalOpen, setIsTaxModalOpen] = useState(false)
+  const [taxYear, setTaxYear] = useState('2025')
+  const [taxQuarter, setTaxQuarter] = useState('all')
+  const [taxStartYear, setTaxStartYear] = useState('2025')
+  const [taxStartMonthVal, setTaxStartMonthVal] = useState('01')
+  const [taxEndYear, setTaxEndYear] = useState('2025')
+  const [taxEndMonthVal, setTaxEndMonthVal] = useState('12')
+  const [isSimulatingTax, setIsSimulatingTax] = useState(false)
+  const [simulatedFiles, setSimulatedFiles] = useState<{ excel: string; zip: string } | null>(null)
+  const [taxMessage, setTaxMessage] = useState<{ type: 'success' | 'error' | 'warning' | 'info'; text: string } | null>(null)
   const [type, setType] = useState<'one_off' | 'recurring'>('one_off')
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
@@ -83,7 +93,7 @@ export const ExpensesView: React.FC = () => {
       // 4. Fetch invoices for revenue calculations
       const { data: invData } = await supabase
         .from('invoices')
-        .select('total_amount, amount_paid, billing_month')
+        .select('total_amount, amount_paid, billing_month, payment_date, status')
       if (invData) {
         setInvoices(invData)
       }
@@ -203,6 +213,69 @@ export const ExpensesView: React.FC = () => {
     }
   }
 
+  function getTaxDateRange() {
+    let start = ''
+    let end = ''
+    if (taxQuarter === 'all') {
+      start = `${taxYear}-01`
+      end = `${taxYear}-12`
+    } else if (taxQuarter === 'q1') {
+      start = `${taxYear}-01`
+      end = `${taxYear}-03`
+    } else if (taxQuarter === 'q2') {
+      start = `${taxYear}-04`
+      end = `${taxYear}-06`
+    } else if (taxQuarter === 'q3') {
+      start = `${taxYear}-07`
+      end = `${taxYear}-09`
+    } else if (taxQuarter === 'q4') {
+      start = `${taxYear}-10`
+      end = `${taxYear}-12`
+    } else {
+      start = `${taxStartYear}-${taxStartMonthVal}`
+      end = `${taxEndYear}-${taxEndMonthVal}`
+    }
+    return { start, end }
+  }
+
+  async function downloadTaxExcel() {
+    const py = (window as any).pywebview
+    if (py && py.api && py.api.export_tax_excel) {
+      try {
+        const { start, end } = getTaxDateRange()
+        const res = await py.api.export_tax_excel(start, end)
+        if (res.error) {
+          setTaxMessage({ type: 'error', text: `Lỗi xuất Excel: ${res.error}` })
+        } else if (res.status === 'success') {
+          setTaxMessage({ type: 'success', text: `Đã xuất báo cáo Excel thành công tại: ${res.path}` })
+        }
+      } catch (e: any) {
+        setTaxMessage({ type: 'error', text: `Lỗi kết nối: ${e.message}` })
+      }
+    } else {
+      setTaxMessage({ type: 'error', text: "Tính năng xuất sao kê Excel chỉ hoạt động trên môi trường Desktop app." })
+    }
+  }
+
+  async function downloadTaxZip() {
+    const py = (window as any).pywebview
+    if (py && py.api && py.api.export_tax_zip) {
+      try {
+        const { start, end } = getTaxDateRange()
+        const res = await py.api.export_tax_zip(start, end)
+        if (res.error) {
+          setTaxMessage({ type: 'error', text: `Lỗi đóng gói ZIP: ${res.error}` })
+        } else if (res.status === 'success') {
+          setTaxMessage({ type: 'success', text: `Đã đóng gói và tải xuống file ZIP thành công tại: ${res.path}` })
+        }
+      } catch (e: any) {
+        setTaxMessage({ type: 'error', text: `Lỗi kết nối: ${e.message}` })
+      }
+    } else {
+      setTaxMessage({ type: 'error', text: "Tính năng đóng gói chứng từ ZIP chỉ hoạt động trên môi trường Desktop app." })
+    }
+  }
+
   // Filter & Search Logic
   const filteredExpenses = expenses.filter(exp => {
     const matchesSearch = exp.description.toLowerCase().includes(searchTerm.toLowerCase())
@@ -248,7 +321,7 @@ export const ExpensesView: React.FC = () => {
     let revenueDebt = 0
 
     filteredInvs.forEach(inv => {
-      const paid = Number(inv.amount_paid || 0)
+      const paid = inv.status === 'paid' ? (Number(inv.amount_paid || 0) || Number(inv.total_amount || 0)) : Number(inv.amount_paid || 0)
       const bm = inv.billing_month || ''
       const payMonth = inv.payment_date ? inv.payment_date.substring(0, 7) : ''
       
@@ -276,16 +349,29 @@ export const ExpensesView: React.FC = () => {
           <h2 className="text-xl font-extrabold text-[#1D3557]">Quản lý chi phí chi ra</h2>
           <p className="text-xs text-slate-500 font-medium">Theo dõi các khoản chi bảo trì phòng trọ và phí vận hành hệ thống định kỳ.</p>
         </div>
-        <button
-          onClick={() => {
-            setMessage(null)
-            setIsModalOpen(true)
-          }}
-          className="flex items-center gap-1.5 px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          Ghi nhận chi phí mới
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => {
+              setSimulatedFiles(null)
+              setTaxMessage(null)
+              setIsTaxModalOpen(true)
+            }}
+            className="flex items-center gap-1.5 px-5 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold transition-all shadow-md shrink-0"
+          >
+            <FileText className="h-4 w-4 text-[#4EA8DE]" />
+            Tải sao kê thuế
+          </button>
+          <button
+            onClick={() => {
+              setMessage(null)
+              setIsModalOpen(true)
+            }}
+            className="flex items-center gap-1.5 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            Ghi nhận chi phí mới
+          </button>
+        </div>
       </div>
 
       {/* Financial stats filters */}
@@ -669,6 +755,279 @@ export const ExpensesView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Tax Statement Export Explanation & Simulator Modal */}
+      {isTaxModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto animate-backdrop-in">
+          <div className="bg-white rounded-3xl w-full max-w-2xl p-6 border border-slate-100 shadow-[0_25px_60px_rgba(0,0,0,0.15)] flex flex-col max-h-[90vh] overflow-hidden my-8 text-slate-700">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-2">
+                <FileText className="h-5 w-5 text-[#4EA8DE]" />
+                <h3 className="font-extrabold text-base text-[#1D3557] uppercase tracking-wider">Xuất sao kê dữ liệu thuế</h3>
+              </div>
+              <button onClick={() => setIsTaxModalOpen(false)} className="p-1 hover:bg-slate-50 text-slate-400 hover:text-slate-600 rounded-lg transition-colors">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Custom Notification Banners */}
+            {taxMessage && (
+              <div className="pt-4 shrink-0">
+                <div
+                  className={`p-3.5 rounded-2xl text-center text-xs font-bold border flex items-center justify-center gap-2 transition-all ${
+                    taxMessage.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-100 text-emerald-800'
+                      : taxMessage.type === 'warning'
+                      ? 'bg-amber-50 border-amber-100 text-amber-800'
+                      : 'bg-rose-50 border-rose-100 text-rose-800'
+                  }`}
+                >
+                  {taxMessage.type === 'success' && <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />}
+                  {taxMessage.type === 'warning' && <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />}
+                  {taxMessage.type === 'error' && <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />}
+                  <span>{taxMessage.text}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto px-1 py-4 space-y-6 text-slate-600">
+              
+              {/* Form & Simulator parameters */}
+              <div className="bg-slate-50 border border-slate-200/60 rounded-2xl p-5 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {taxQuarter !== 'custom' && (
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Chọn năm báo cáo</label>
+                      <select
+                        value={taxYear}
+                        onChange={(e) => setTaxYear(e.target.value)}
+                        className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold font-mono"
+                      >
+                        {Array.from({ length: new Date().getFullYear() + 10 - 2020 + 1 }, (_, i) => String(2020 + i)).reverse().map(y => (
+                          <option key={y} value={y}>Năm {y}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className={`space-y-1.5 ${taxQuarter === 'custom' ? 'col-span-2' : ''}`}>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Chọn khoảng thời gian</label>
+                    <select
+                      value={taxQuarter}
+                      onChange={(e) => setTaxQuarter(e.target.value)}
+                      className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold"
+                    >
+                      <option value="all">Cả năm ({taxYear})</option>
+                      <option value="q1">Quý 1 (01/01 - 31/03)</option>
+                      <option value="q2">Quý 2 (01/04 - 30/06)</option>
+                      <option value="q3">Quý 3 (01/07 - 30/09)</option>
+                      <option value="q4">Quý 4 (01/10 - 31/12)</option>
+                      <option value="custom">Tùy chọn 1 khoảng thời gian bất kỳ</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Custom Month Picker */}
+                {taxQuarter === 'custom' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 animate-content-in">
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Từ tháng</label>
+                      <div className="flex gap-2">
+                        <select
+                          value={taxStartMonthVal}
+                          onChange={(e) => setTaxStartMonthVal(e.target.value)}
+                          className="flex-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold"
+                        >
+                          {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map(m => (
+                            <option key={m} value={m}>Tháng {parseInt(m)}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={taxStartYear}
+                          onChange={(e) => setTaxStartYear(e.target.value)}
+                          className="flex-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold font-mono"
+                        >
+                          {Array.from({ length: new Date().getFullYear() + 10 - 2020 + 1 }, (_, i) => String(2020 + i)).reverse().map(y => (
+                            <option key={y} value={y}>Năm {y}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Đến tháng</label>
+                      <div className="flex gap-2">
+                        <select
+                          value={taxEndMonthVal}
+                          onChange={(e) => setTaxEndMonthVal(e.target.value)}
+                          className="flex-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold"
+                        >
+                          {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map(m => (
+                            <option key={m} value={m}>Tháng {parseInt(m)}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={taxEndYear}
+                          onChange={(e) => setTaxEndYear(e.target.value)}
+                          className="flex-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold font-mono"
+                        >
+                          {Array.from({ length: new Date().getFullYear() + 10 - 2020 + 1 }, (_, i) => String(2020 + i)).reverse().map(y => (
+                            <option key={y} value={y}>Năm {y}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setIsSimulatingTax(true)
+                      setSimulatedFiles(null)
+                      setTaxMessage(null)
+                      
+                      // 1. Determine months for query
+                      let months: string[] = []
+                      const { start, end } = getTaxDateRange()
+                      
+                      const getMonthRange = (s: string, e: string) => {
+                        const res: string[] = []
+                        let current = new Date(s + '-01')
+                        const last = new Date(e + '-01')
+                        while (current <= last) {
+                          res.push(current.toISOString().substring(0, 7))
+                          current.setMonth(current.getMonth() + 1)
+                        }
+                        return res
+                      }
+                      
+                      months = getMonthRange(start, end)
+
+                      try {
+                        // 2. Query to check if paid invoices exist in database
+                        const { data } = await supabase
+                          .from('invoices')
+                          .select('id')
+                          .eq('status', 'paid')
+                          .in('billing_month', months)
+                          .limit(1)
+
+                        // Also check if any archives exist in python storage
+                        let hasArchiveData = false
+                        const py = (window as any).pywebview
+                        if (py && py.api && py.api.list_cold_archives) {
+                          const archListRes = await py.api.list_cold_archives()
+                          if (archListRes && archListRes.status === 'success' && Array.isArray(archListRes.archives)) {
+                            // Archive matches if the year falls within start and end range
+                            const startYear = parseInt(start.substring(0, 4))
+                            const endYear = parseInt(end.substring(0, 4))
+                            hasArchiveData = archListRes.archives.some((a: any) => {
+                              const y = parseInt(a.year)
+                              return y >= startYear && y <= endYear
+                            })
+                          }
+                        }
+
+                        const hasInvoices = (data && data.length > 0) || hasArchiveData
+
+                        // Simulated delay for UX scanning animation
+                        await new Promise(r => setTimeout(r, 1200))
+
+                        if (!hasInvoices) {
+                          setTaxMessage({
+                            type: 'warning',
+                            text: `Không tìm thấy hóa đơn "Đã thanh toán" nào trong kỳ báo cáo đã chọn (Từ ${start} đến ${end}).`
+                          })
+                        } else {
+                          setSimulatedFiles({
+                            excel: `BaoCaoThue_Tu_${start}_Den_${end}.xlsx`,
+                            zip: `ChungTuGoc_Thue_Tu_${start}_Den_${end}.zip`
+                          })
+                          setTaxMessage({
+                            type: 'success',
+                            text: `Tìm thấy dữ liệu phù hợp! Dữ liệu đã sẵn sàng để xuất file.`
+                          })
+                        }
+                      } catch (err: any) {
+                        setTaxMessage({
+                          type: 'error',
+                          text: `Lỗi khi kiểm tra dữ liệu: ${err.message}`
+                        })
+                      } finally {
+                        setIsSimulatingTax(false)
+                      }
+                    }}
+                    disabled={isSimulatingTax}
+                    className="flex items-center gap-1.5 px-5 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+                  >
+                    {isSimulatingTax ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        Đang quét dữ liệu & nén...
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Kích hoạt quét dữ liệu
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Simulation Result Output */}
+              {simulatedFiles && (
+                <div className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-5 space-y-4 animate-content-in">
+                  <div className="flex items-center gap-2 text-emerald-800 font-bold text-xs uppercase tracking-wider">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                    Kết quả sao kê sẵn sàng
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Hệ thống đã chuẩn bị xong dữ liệu. Vui lòng nhấn vào liên kết bên dưới để chọn nơi lưu trữ chứng từ trên máy tính:
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-3 w-full min-w-0">
+                    <button
+                      onClick={downloadTaxExcel}
+                      className="flex-1 min-w-0 flex items-center justify-between p-3.5 bg-white border border-emerald-200 rounded-xl hover:bg-emerald-50 text-xs text-[#1D3557] font-bold shadow-sm transition-all"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 truncate">
+                        <FileText className="h-4 w-4 text-emerald-600 shrink-0" />
+                        <span className="truncate">{simulatedFiles.excel}</span>
+                      </div>
+                      <Download className="h-4 w-4 text-emerald-600 shrink-0" />
+                    </button>
+
+                    <button
+                      onClick={downloadTaxZip}
+                      className="flex-1 min-w-0 flex items-center justify-between p-3.5 bg-white border border-emerald-200 rounded-xl hover:bg-emerald-50 text-xs text-[#1D3557] font-bold shadow-sm transition-all"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 truncate">
+                        <Layers className="h-4 w-4 text-purple-600 shrink-0" />
+                        <span className="truncate">{simulatedFiles.zip}</span>
+                      </div>
+                      <Download className="h-4 w-4 text-purple-600 shrink-0" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="pt-4 border-t border-slate-100 flex justify-end shrink-0">
+              <button
+                onClick={() => setIsTaxModalOpen(false)}
+                className="px-5 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
+              >
+                Đóng lại
+              </button>
+            </div>
           </div>
         </div>
       )}

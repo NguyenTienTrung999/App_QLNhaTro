@@ -37,6 +37,310 @@ class Api:
     def __init__(self):
         self._window = None
 
+    def export_tax_excel(self, start_month, end_month):
+        try:
+            if not self._window:
+                return {"error": "Window not initialized"}
+                
+            default_fn = f"BaoCaoThue_Tu_{start_month}_Den_{end_month}.xlsx"
+            
+            save_path_tuple = self._window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                file_types=('Excel Files (*.xlsx)', 'All Files (*.*)'),
+                save_filename=default_fn
+            )
+            if not save_path_tuple:
+                return {"status": "cancelled"}
+            save_path = save_path_tuple[0] if isinstance(save_path_tuple, (list, tuple)) else save_path_tuple
+            if not save_path:
+                return {"status": "cancelled"}
+                
+            sql = f"""
+                SELECT 
+                    i.*, 
+                    r.name AS room_name, 
+                    t.full_name AS tenant_name,
+                    t.phone AS tenant_phone,
+                    t.id_card AS tenant_id_card
+                FROM invoices i
+                LEFT JOIN rooms r ON i.room_id = r.id
+                LEFT JOIN tenants t ON i.tenant_id = t.id
+                WHERE i.status = 'paid' AND i.billing_month >= %s AND i.billing_month <= %s
+                ORDER BY i.billing_month ASC, r.name ASC
+            """
+            rows = db.query_db(sql, (start_month, end_month))
+            if not rows:
+                return {"error": "Không có hóa đơn Đã thanh toán nào trong khoảng thời gian này."}
+                
+            # Query expenses in the same period
+            sql_exp = """
+                SELECT 
+                    e.*, 
+                    r.name AS room_name 
+                FROM expenses e
+                LEFT JOIN rooms r ON e.room_id = r.id
+                WHERE DATE_FORMAT(e.expense_date, '%%Y-%%m') >= %s AND DATE_FORMAT(e.expense_date, '%%Y-%%m') <= %s
+                ORDER BY e.expense_date ASC
+            """
+            expenses_rows = db.query_db(sql_exp, (start_month, end_month))
+            if expenses_rows is None:
+                expenses_rows = []
+                
+            import openpyxl
+            from openpyxl.styles import Border, Side, Alignment, Font, PatternFill
+            
+            wb = openpyxl.Workbook()
+            
+            # Sheet 1: Tong Quan
+            sheet_sum = wb.active
+            sheet_sum.title = "Tổng Quan"
+            sheet_sum.views.sheetView[0].showGridLines = True
+            
+            # Calculations
+            total_room = sum(float(r.get('base_rent') or 0) for r in rows)
+            total_elec = sum(max(0, float(r.get('electricity_curr') or 0) - float(r.get('electricity_prev') or 0)) * float(r.get('electricity_price') or 0) for r in rows)
+            total_water = sum(max(0, float(r.get('water_curr') or 0) - float(r.get('water_prev') or 0)) * float(r.get('water_price') or 0) for r in rows)
+            total_services = sum(float(r.get('internet_price') or 0) + float(r.get('cleaning_price') or 0) for r in rows)
+            total_rev = total_room + total_elec + total_water + total_services
+            tax_est = total_rev * 0.015
+            
+            total_exp = sum(float(e.get('amount') or 0) for e in expenses_rows)
+            net_profit = total_rev - total_exp
+            
+            font_title = Font(name="Segoe UI", size=16, bold=True, color="1D3557")
+            font_header = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+            font_bold = Font(name="Segoe UI", size=11, bold=True)
+            font_regular = Font(name="Segoe UI", size=11)
+            fill_header = PatternFill(start_color="1D3557", end_color="1D3557", fill_type="solid")
+            fill_zebra = PatternFill(start_color="F8F9FA", end_color="F8F9FA", fill_type="solid")
+            thin_border = Border(
+                left=Side(style='thin', color='CCCCCC'),
+                right=Side(style='thin', color='CCCCCC'),
+                top=Side(style='thin', color='CCCCCC'),
+                bottom=Side(style='thin', color='CCCCCC')
+            )
+            
+            sheet_sum.cell(row=2, column=2, value="BÁO CÁO TỔNG HỢP DOANH THU THUẾ").font = font_title
+            sheet_sum.cell(row=3, column=2, value=f"Kỳ báo cáo: Từ {start_month} đến {end_month}").font = font_bold
+            
+            sheet_sum.cell(row=5, column=2, value="Chỉ số").font = font_header
+            sheet_sum.cell(row=5, column=2).fill = fill_header
+            sheet_sum.cell(row=5, column=3, value="Số tiền (VNĐ)").font = font_header
+            sheet_sum.cell(row=5, column=3).fill = fill_header
+            
+            metrics = [
+                ("Tổng doanh thu phòng trọ (Tiền phòng)", total_room),
+                ("Tổng doanh thu điện nước", total_elec + total_water),
+                ("Tổng doanh thu dịch vụ khác (Internet, vệ sinh...)", total_services),
+                ("TỔNG DOANH THU TOÀN KHU TRỌ TRONG KỲ (A)", total_rev),
+                ("Tổng chi phí vận hành & sửa chữa khu trọ (B)", total_exp),
+                ("LỢI NHUẬN RÒNG THỰC TẾ TRONG KỲ (A - B)", net_profit)
+            ]
+            
+            for idx, (label, val) in enumerate(metrics, start=6):
+                c1 = sheet_sum.cell(row=idx, column=2, value=label)
+                c2 = sheet_sum.cell(row=idx, column=3, value=val)
+                c1.border = thin_border
+                c2.border = thin_border
+                c2.number_format = '#,##0'
+                
+                if "TỔNG DOANH THU" in label or "LỢI NHUẬN RÒNG" in label or "Tổng chi phí" in label:
+                    c1.font = font_bold
+                    c2.font = font_bold
+                    if "Tổng chi phí" in label:
+                        c2.font = Font(name="Segoe UI", size=11, bold=True, color="E63946")
+                    elif "LỢI NHUẬN RÒNG" in label:
+                        c2.font = Font(name="Segoe UI", size=11, bold=True, color="1D3557")
+                else:
+                    c1.font = font_regular
+                    c2.font = font_regular
+                    
+            tax_row = 13
+            c1 = sheet_sum.cell(row=tax_row, column=2, value="ƯỚC TÍNH SỐ THUẾ PHẢI NỘP (Thuế khoán kinh doanh nhà trọ: 1.5%)")
+            c2 = sheet_sum.cell(row=tax_row, column=3, value=tax_est)
+            c1.font = Font(name="Segoe UI", size=11, bold=True, color="E63946")
+            c2.font = Font(name="Segoe UI", size=11, bold=True, color="E63946")
+            c1.border = thin_border
+            c2.border = thin_border
+            c2.number_format = '#,##0'
+            
+            # Sheet 2: Chi Tiet
+            sheet_det = wb.create_sheet(title="Chi Tiết Hóa Đơn")
+            sheet_det.views.sheetView[0].showGridLines = True
+            
+            headers = [
+                "STT", "Tháng kỳ", "Số phòng", "Họ tên khách thuê", "Số điện thoại", "Số CCCD",
+                "Tiền phòng", "Tiền điện", "Tiền nước", "Tiền dịch vụ khác", "Tổng thực thu", "Trạng thái"
+            ]
+            
+            for col_idx, h in enumerate(headers, start=1):
+                cell = sheet_det.cell(row=2, column=col_idx, value=h)
+                cell.font = font_header
+                cell.fill = fill_header
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                
+            for idx, r in enumerate(rows, start=1):
+                row_num = 2 + idx
+                
+                elec_val = max(0, float(r.get('electricity_curr') or 0) - float(r.get('electricity_prev') or 0)) * float(r.get('electricity_price') or 0)
+                water_val = max(0, float(r.get('water_curr') or 0) - float(r.get('water_prev') or 0)) * float(r.get('water_price') or 0)
+                serv_val = float(r.get('internet_price') or 0) + float(r.get('cleaning_price') or 0)
+                
+                sheet_det.cell(row=row_num, column=1, value=idx).alignment = Alignment(horizontal="center")
+                sheet_det.cell(row=row_num, column=2, value=r.get('billing_month')).alignment = Alignment(horizontal="center")
+                sheet_det.cell(row=row_num, column=3, value=r.get('room_name')).alignment = Alignment(horizontal="center")
+                sheet_det.cell(row=row_num, column=4, value=r.get('tenant_name'))
+                sheet_det.cell(row=row_num, column=5, value=r.get('tenant_phone')).alignment = Alignment(horizontal="center")
+                sheet_det.cell(row=row_num, column=6, value=r.get('tenant_id_card')).alignment = Alignment(horizontal="center")
+                
+                c_room = sheet_det.cell(row=row_num, column=7, value=float(r.get('base_rent') or 0))
+                c_elec = sheet_det.cell(row=row_num, column=8, value=elec_val)
+                c_wat = sheet_det.cell(row=row_num, column=9, value=water_val)
+                c_serv = sheet_det.cell(row=row_num, column=10, value=serv_val)
+                c_tot = sheet_det.cell(row=row_num, column=11, value=float(r.get('amount_paid') or 0) if float(r.get('amount_paid') or 0) > 0 else float(r.get('total_amount') or 0))
+                
+                for c in [c_room, c_elec, c_wat, c_serv, c_tot]:
+                    c.number_format = '#,##0'
+                    
+                sheet_det.cell(row=row_num, column=12, value="Đã thanh toán").alignment = Alignment(horizontal="center")
+                
+                for col_idx in range(1, 13):
+                    cell = sheet_det.cell(row=row_num, column=col_idx)
+                    cell.font = font_regular
+                    cell.border = thin_border
+                    if idx % 2 == 0:
+                        cell.fill = fill_zebra
+                        
+            # Sheet 3: Chi Tiet Chi Phi
+            sheet_exp = wb.create_sheet(title="Chi Tiết Chi Phí")
+            sheet_exp.views.sheetView[0].showGridLines = True
+            
+            headers_exp = [
+                "STT", "Ngày chi", "Phòng áp dụng", "Mô tả chi phí", "Loại chi phí", "Số tiền (VNĐ)"
+            ]
+            
+            for col_idx, h in enumerate(headers_exp, start=1):
+                cell = sheet_exp.cell(row=2, column=col_idx, value=h)
+                cell.font = font_header
+                cell.fill = fill_header
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                
+            for idx, e_row in enumerate(expenses_rows, start=1):
+                row_num = 2 + idx
+                
+                sheet_exp.cell(row=row_num, column=1, value=idx).alignment = Alignment(horizontal="center")
+                sheet_exp.cell(row=row_num, column=2, value=str(e_row.get('expense_date'))).alignment = Alignment(horizontal="center")
+                sheet_exp.cell(row=row_num, column=3, value=e_row.get('room_name') or "Hệ thống / Chung").alignment = Alignment(horizontal="center")
+                sheet_exp.cell(row=row_num, column=4, value=e_row.get('description'))
+                
+                type_label = "Định kỳ" if e_row.get('type') == 'recurring' else "Một lần"
+                sheet_exp.cell(row=row_num, column=5, value=type_label).alignment = Alignment(horizontal="center")
+                
+                c_amt = sheet_exp.cell(row=row_num, column=6, value=float(e_row.get('amount') or 0))
+                c_amt.number_format = '#,##0'
+                c_amt.font = font_regular
+                
+                for col_idx in range(1, 7):
+                    cell = sheet_exp.cell(row=row_num, column=col_idx)
+                    cell.font = font_regular
+                    cell.border = thin_border
+                    if idx % 2 == 0:
+                        cell.fill = fill_zebra
+                        
+            # Auto width columns
+            for ws in [sheet_sum, sheet_det, sheet_exp]:
+                for col in ws.columns:
+                    max_len = max(len(str(cell.value or '')) for cell in col)
+                    col_letter = openpyxl.utils.get_column_letter(col[0].column)
+                    ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
+                    
+            wb.save(save_path)
+            return {"status": "success", "path": save_path}
+            
+        except Exception as e:
+            print("Excel tax export error:", e)
+            return {"error": str(e)}
+
+    def export_tax_zip(self, start_month, end_month):
+        try:
+            if not self._window:
+                return {"error": "Window not initialized"}
+                
+            default_fn = f"ChungTuGoc_Thue_Tu_{start_month}_Den_{end_month}.zip"
+            
+            save_path_tuple = self._window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                file_types=('ZIP Archives (*.zip)', 'All Files (*.*)'),
+                save_filename=default_fn
+            )
+            if not save_path_tuple:
+                return {"status": "cancelled"}
+            save_path = save_path_tuple[0] if isinstance(save_path_tuple, (list, tuple)) else save_path_tuple
+            if not save_path:
+                return {"status": "cancelled"}
+                
+            sql = f"""
+                SELECT 
+                    i.*, 
+                    r.name AS room_name, 
+                    t.full_name AS tenant_name,
+                    t.phone AS tenant_phone,
+                    t.id_card AS tenant_id_card
+                FROM invoices i
+                LEFT JOIN rooms r ON i.room_id = r.id
+                LEFT JOIN tenants t ON i.tenant_id = t.id
+                WHERE i.status = 'paid' AND i.billing_month >= %s AND i.billing_month <= %s
+            """
+            rows = db.query_db(sql, (start_month, end_month))
+            if not rows:
+                return {"error": "Không có hóa đơn Đã thanh toán nào để xuất chứng từ."}
+                
+            import zipfile
+            
+            with zipfile.ZipFile(save_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                for idx, r in enumerate(rows, start=1):
+                    rent = float(r.get('base_rent') or 0)
+                    elec_qty = max(0, float(r.get('electricity_curr') or 0) - float(r.get('electricity_prev') or 0))
+                    elec_price = float(r.get('electricity_price') or 0)
+                    elec_tot = elec_qty * elec_price
+                    
+                    water_qty = max(0, float(r.get('water_curr') or 0) - float(r.get('water_prev') or 0))
+                    water_price = float(r.get('water_price') or 0)
+                    water_tot = water_qty * water_price
+                    
+                    receipt_content = f"""==================================================
+CHUNG TU BIEN NHAN HOA DON THU TIEN NHA TRO
+==================================================
+So chung tu: CT-{r.get('id')[:8].upper()}
+Ky hoa don: {r.get('billing_month')}
+Phong: {r.get('room_name')}
+Khach thue: {r.get('tenant_name')}
+So CCCD: {r.get('tenant_id_card') or '-'}
+So dien thoai: {r.get('tenant_phone') or '-'}
+--------------------------------------------------
+KHOAN MUC THU TIEN:
+1. Tien phong co ban: {rent:,.0f} VND
+2. Tien dien (CS cu: {r.get('electricity_prev')} -> CS moi: {r.get('electricity_curr')}):
+   So luong: {elec_qty} kWh x {elec_price:,.0f} VND/kWh
+   Thanh tien: {elec_tot:,.0f} VND
+3. Tien nuoc (CS cu: {r.get('water_prev')} -> CS moi: {r.get('water_curr')}):
+   So luong: {water_qty} m3 x {water_price:,.0f} VND/m3
+   Thanh tien: {water_tot:,.0f} VND
+4. Phi Internet: {float(r.get('internet_price') or 0):,.0f} VND
+5. Phi ve sinh: {float(r.get('cleaning_price') or 0):,.0f} VND
+--------------------------------------------------
+TONG SO TIEN THUC THU: {float(r.get('amount_paid') or 0):,.0f} VND
+Trang thai: DA THANH TOAN (Hop le)
+=================================================="""
+                    filename = f"ChungTu_Phong_{r.get('room_name').replace(' ', '_')}_Ky_{r.get('billing_month')}.txt"
+                    zip_file.writestr(filename, receipt_content)
+                    
+            return {"status": "success", "path": save_path}
+            
+        except Exception as e:
+            print("ZIP tax export error:", e)
+            return {"error": str(e)}
+
     def export_invoice_pdf(self, inv):
         """Generate a PDF invoice and save it to user-chosen location via native dialog."""
         if not self._window:
@@ -418,7 +722,7 @@ class Api:
                 joins += " LEFT JOIN rooms ON invoices.room_id = rooms.id "
                 joins += " LEFT JOIN tenants ON invoices.tenant_id = tenants.id "
                 select_cols += ", rooms.name AS `rooms.name`"
-                select_cols += ", tenants.full_name AS `tenants.full_name`, tenants.phone AS `tenants.phone`"
+                select_cols += ", tenants.full_name AS `tenants.full_name`, tenants.phone AS `tenants.phone`, tenants.id_card AS `tenants.id_card`"
             elif table == "zones":
                 if "rooms" in select_str:
                     # In this case, we just want to count or check if rooms exist
@@ -593,6 +897,131 @@ class Api:
         except Exception as e:
             print("Error loading notifications from DB:", e)
             return {"data": [], "error": str(e)}
+
+    def archive_cold_invoices(self):
+        try:
+            import zipfile
+            current_year = datetime.datetime.now().year
+            cutoff_year = current_year - 3  # E.g. in 2026, archives 2023 and older
+            
+            # Find distinct years that can be archived
+            sql_years = "SELECT DISTINCT LEFT(billing_month, 4) AS year FROM invoices"
+            rows_years = db.query_db(sql_years)
+            
+            years_to_archive = []
+            for r in rows_years:
+                try:
+                    y = int(r['year'])
+                    if y <= cutoff_year:
+                        years_to_archive.append(y)
+                except Exception:
+                    continue
+            
+            if not years_to_archive:
+                return {"status": "success", "archived_years": [], "message": "Không có hóa đơn nào đủ điều kiện lưu trữ lạnh (phải cũ hơn 3 năm)."}
+            
+            archived = []
+            archive_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive")
+            if not os.path.exists(archive_dir):
+                os.makedirs(archive_dir)
+                
+            for year in years_to_archive:
+                # Query invoices with room and tenant details
+                sql_inv = """
+                    SELECT 
+                        i.*, 
+                        r.name AS room_name, 
+                        t.full_name AS tenant_name,
+                        t.phone AS tenant_phone,
+                        t.id_card AS tenant_citizen_id
+                    FROM invoices i
+                    LEFT JOIN rooms r ON i.room_id = r.id
+                    LEFT JOIN tenants t ON i.tenant_id = t.id
+                    WHERE LEFT(i.billing_month, 4) = %s
+                """
+                invoices = db.query_db(sql_inv, (str(year),))
+                if not invoices:
+                    continue
+                
+                # Serialize decimal/datetime
+                serialized_invoices = []
+                for inv in invoices:
+                    serialized_inv = {}
+                    for k, v in inv.items():
+                        serialized_inv[k] = serialize_val(v)
+                    serialized_invoices.append(serialized_inv)
+                
+                # Save JSON
+                json_filename = f"archive_{year}.json"
+                json_filepath = os.path.join(archive_dir, json_filename)
+                with open(json_filepath, "w", encoding="utf-8") as f:
+                    json.dump(serialized_invoices, f, ensure_ascii=False, indent=2)
+                
+                # Compress to ZIP
+                zip_filename = f"archive_{year}.zip"
+                zip_filepath = os.path.join(archive_dir, zip_filename)
+                with zipfile.ZipFile(zip_filepath, 'w', zipfile.ZIP_DEFLATED) as zip_f:
+                    zip_f.write(json_filepath, json_filename)
+                
+                # Clean up JSON
+                os.remove(json_filepath)
+                
+                # Delete from database
+                delete_sql = "DELETE FROM invoices WHERE LEFT(billing_month, 4) = %s"
+                db.execute_db(delete_sql, (str(year),))
+                
+                archived.append(year)
+                
+            return {
+                "status": "success", 
+                "archived_years": archived, 
+                "message": f"Đã lưu trữ lạnh thành công hóa đơn các năm: {', '.join(map(str, archived))}"
+            }
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return {"error": f"Lỗi lưu trữ lạnh: {str(e)}"}
+
+    def list_cold_archives(self):
+        try:
+            archive_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive")
+            if not os.path.exists(archive_dir):
+                return {"status": "success", "archives": []}
+                
+            files = os.listdir(archive_dir)
+            archives = []
+            for f in files:
+                if f.startswith("archive_") and f.endswith(".zip"):
+                    year = f.replace("archive_", "").replace(".zip", "")
+                    file_path = os.path.join(archive_dir, f)
+                    size = os.path.getsize(file_path)
+                    archives.append({
+                        "filename": f,
+                        "year": year,
+                        "size_bytes": size,
+                        "created_at": datetime.datetime.fromtimestamp(os.path.getmtime(file_path)).isoformat()
+                    })
+            # Sort by year descending
+            archives.sort(key=lambda x: x['year'], reverse=True)
+            return {"status": "success", "archives": archives}
+        except Exception as e:
+            return {"error": str(e)}
+
+    def get_cold_archive_data(self, archive_name):
+        try:
+            import zipfile
+            archive_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive")
+            file_path = os.path.join(archive_dir, archive_name)
+            if not os.path.exists(file_path):
+                return {"error": f"Không tìm thấy tệp lưu trữ {archive_name}"}
+                
+            json_filename = archive_name.replace(".zip", ".json")
+            with zipfile.ZipFile(file_path, 'r') as zip_f:
+                with zip_f.open(json_filename) as f:
+                    data = json.load(f)
+                    return {"status": "success", "data": data}
+        except Exception as e:
+            return {"error": f"Lỗi đọc file lưu trữ: {str(e)}"}
 
 
 def main():
