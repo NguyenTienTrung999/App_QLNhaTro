@@ -1,10 +1,24 @@
 import os
+import sys
 import webview
 import db
 import json
 import datetime
 import shutil
+import threading
+from http.server import HTTPServer, SimpleHTTPRequestHandler
 from decimal import Decimal
+
+# Monkeypatch webview's evaluate_js to suppress noisy callback-GC race errors
+import webview.window as _ww
+import webview.errors as _we
+_orig_eval_js = _ww.Window.evaluate_js
+def _safe_eval_js(self, script):
+    try:
+        return _orig_eval_js(self, script)
+    except _we.JavascriptException:
+        pass  # JS callback already GC'd — harmless race in pywebview
+_ww.Window.evaluate_js = _safe_eval_js
 
 def serialize_val(val):
     if isinstance(val, (datetime.datetime, datetime.date)):
@@ -37,7 +51,33 @@ class Api:
     def __init__(self):
         self._window = None
 
-    def export_tax_excel(self, start_month, end_month):
+    def _get_settings_path(self, user_id='default'):
+        appdata = os.environ.get('LOCALAPPDATA', os.path.expanduser('~'))
+        d = os.path.join(appdata, 'AppQLNhaTro', 'settings')
+        if not os.path.exists(d):
+            os.makedirs(d, exist_ok=True)
+        safe_id = user_id.replace('|', '_').replace('/', '_').replace('\\', '_')
+        return os.path.join(d, f'settings_{safe_id}.json')
+
+    def save_settings(self, data, user_id='default'):
+        try:
+            with open(self._get_settings_path(user_id), 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            return {"status": "success"}
+        except Exception as e:
+            return {"error": str(e)}
+
+    def load_settings(self, user_id='default'):
+        try:
+            p = self._get_settings_path(user_id)
+            if os.path.exists(p):
+                with open(p, 'r', encoding='utf-8') as f:
+                    return {"data": json.load(f)}
+            return {"data": None}
+        except Exception as e:
+            return {"error": str(e)}
+
+    def export_tax_excel(self, start_month, end_month, invoices_data=None, expenses_data=None):
         try:
             if not self._window:
                 return {"error": "Window not initialized"}
@@ -54,37 +94,43 @@ class Api:
             save_path = save_path_tuple[0] if isinstance(save_path_tuple, (list, tuple)) else save_path_tuple
             if not save_path:
                 return {"status": "cancelled"}
-                
-            sql = f"""
-                SELECT 
-                    i.*, 
-                    r.name AS room_name, 
-                    t.full_name AS tenant_name,
-                    t.phone AS tenant_phone,
-                    t.id_card AS tenant_id_card
-                FROM invoices i
-                LEFT JOIN rooms r ON i.room_id = r.id
-                LEFT JOIN tenants t ON i.tenant_id = t.id
-                WHERE i.status = 'paid' AND i.billing_month >= %s AND i.billing_month <= %s
-                ORDER BY i.billing_month ASC, r.name ASC
-            """
-            rows = db.query_db(sql, (start_month, end_month))
-            if not rows:
-                return {"error": "Không có hóa đơn Đã thanh toán nào trong khoảng thời gian này."}
-                
-            # Query expenses in the same period
-            sql_exp = """
-                SELECT 
-                    e.*, 
-                    r.name AS room_name 
-                FROM expenses e
-                LEFT JOIN rooms r ON e.room_id = r.id
-                WHERE DATE_FORMAT(e.expense_date, '%%Y-%%m') >= %s AND DATE_FORMAT(e.expense_date, '%%Y-%%m') <= %s
-                ORDER BY e.expense_date ASC
-            """
-            expenses_rows = db.query_db(sql_exp, (start_month, end_month))
-            if expenses_rows is None:
-                expenses_rows = []
+
+            if invoices_data is not None:
+                rows = invoices_data
+                if not rows:
+                    return {"error": "Không có hóa đơn Đã thanh toán nào trong khoảng thời gian này."}
+                expenses_rows = expenses_data or []
+            else:
+                sql = f"""
+                    SELECT 
+                        i.*, 
+                        r.name AS room_name, 
+                        t.full_name AS tenant_name,
+                        t.phone AS tenant_phone,
+                        t.id_card AS tenant_id_card
+                    FROM invoices i
+                    LEFT JOIN rooms r ON i.room_id = r.id
+                    LEFT JOIN tenants t ON i.tenant_id = t.id
+                    WHERE i.status = 'paid' AND i.billing_month >= %s AND i.billing_month <= %s
+                    ORDER BY i.billing_month ASC, r.name ASC
+                """
+                rows = db.query_db(sql, (start_month, end_month))
+                if not rows:
+                    return {"error": "Không có hóa đơn Đã thanh toán nào trong khoảng thời gian này."}
+                    
+                # Query expenses in the same period
+                sql_exp = """
+                    SELECT 
+                        e.*, 
+                        r.name AS room_name 
+                    FROM expenses e
+                    LEFT JOIN rooms r ON e.room_id = r.id
+                    WHERE DATE_FORMAT(e.expense_date, '%%Y-%%m') >= %s AND DATE_FORMAT(e.expense_date, '%%Y-%%m') <= %s
+                    ORDER BY e.expense_date ASC
+                """
+                expenses_rows = db.query_db(sql_exp, (start_month, end_month))
+                if expenses_rows is None:
+                    expenses_rows = []
                 
             import openpyxl
             from openpyxl.styles import Border, Side, Alignment, Font, PatternFill
@@ -261,7 +307,7 @@ class Api:
             print("Excel tax export error:", e)
             return {"error": str(e)}
 
-    def export_tax_zip(self, start_month, end_month):
+    def export_tax_zip(self, start_month, end_month, invoices_data=None):
         try:
             if not self._window:
                 return {"error": "Window not initialized"}
@@ -278,22 +324,27 @@ class Api:
             save_path = save_path_tuple[0] if isinstance(save_path_tuple, (list, tuple)) else save_path_tuple
             if not save_path:
                 return {"status": "cancelled"}
-                
-            sql = f"""
-                SELECT 
-                    i.*, 
-                    r.name AS room_name, 
-                    t.full_name AS tenant_name,
-                    t.phone AS tenant_phone,
-                    t.id_card AS tenant_id_card
-                FROM invoices i
-                LEFT JOIN rooms r ON i.room_id = r.id
-                LEFT JOIN tenants t ON i.tenant_id = t.id
-                WHERE i.status = 'paid' AND i.billing_month >= %s AND i.billing_month <= %s
-            """
-            rows = db.query_db(sql, (start_month, end_month))
-            if not rows:
-                return {"error": "Không có hóa đơn Đã thanh toán nào để xuất chứng từ."}
+
+            if invoices_data is not None:
+                rows = invoices_data
+                if not rows:
+                    return {"error": "Không có hóa đơn Đã thanh toán nào để xuất chứng từ."}
+            else:
+                sql = f"""
+                    SELECT 
+                        i.*, 
+                        r.name AS room_name, 
+                        t.full_name AS tenant_name,
+                        t.phone AS tenant_phone,
+                        t.id_card AS tenant_id_card
+                    FROM invoices i
+                    LEFT JOIN rooms r ON i.room_id = r.id
+                    LEFT JOIN tenants t ON i.tenant_id = t.id
+                    WHERE i.status = 'paid' AND i.billing_month >= %s AND i.billing_month <= %s
+                """
+                rows = db.query_db(sql, (start_month, end_month))
+                if not rows:
+                    return {"error": "Không có hóa đơn Đã thanh toán nào để xuất chứng từ."}
                 
             import zipfile
             
@@ -542,7 +593,7 @@ Trang thai: DA THANH TOAN (Hop le)
             traceback.print_exc()
             return {"error": f"Lỗi khi tạo PDF: {str(e)}"}
 
-    def export_tenants_excel(self):
+    def export_tenants_excel(self, tenants_data=None):
         if not self._window:
             return {"error": "Window not initialized"}
         
@@ -561,43 +612,74 @@ Trang thai: DA THANH TOAN (Hop le)
         if not save_path:
             return {"status": "cancelled"}
 
-        # Query all tenants with room info
-        sql = """
-            SELECT 
-                t.full_name,
-                t.gender,
-                t.birth_year,
-                t.permanent_address,
-                t.id_card,
-                t.occupation,
-                r.name AS room_name,
-                t.reason,
-                t.arrival_date,
-                t.departure_date
-            FROM tenants t
-            LEFT JOIN contracts c ON t.id = c.tenant_id AND c.status = 'active'
-            LEFT JOIN rooms r ON c.room_id = r.id
-            ORDER BY r.name ASC, t.full_name ASC
-        """
         try:
-            rows = db.query_db(sql)
+            if tenants_data is not None:
+                rows = tenants_data
+            else:
+                # Query all tenants with room info
+                sql = """
+                    SELECT 
+                        t.full_name,
+                        t.gender,
+                        t.birth_year,
+                        t.permanent_address,
+                        t.id_card,
+                        t.occupation,
+                        r.name AS room_name,
+                        t.reason,
+                        t.arrival_date,
+                        t.departure_date
+                    FROM tenants t
+                    LEFT JOIN contracts c ON t.id = c.tenant_id AND c.status = 'active'
+                    LEFT JOIN rooms r ON c.room_id = r.id
+                    ORDER BY r.name ASC, t.full_name ASC
+                """
+                rows = db.query_db(sql)
             
             import openpyxl
             from openpyxl.styles import Border, Side, Alignment, Font
             
-            # Locate template file DinhDangNguoiO.xlsx in project root
-            backend_dir = os.path.dirname(os.path.abspath(__file__))
-            template_path = os.path.join(backend_dir, "..", "DinhDangNguoiO.xlsx")
+            # Locate template file — bundled in exe, next to exe, or in CWD
+            template_path = os.path.join(get_base_path(), "DinhDangNguoiO.xlsx")
+            if not os.path.exists(template_path):
+                exe_dir = os.path.dirname(os.path.abspath(sys.argv[0])) if sys.argv else ''
+                template_path = os.path.join(exe_dir, "DinhDangNguoiO.xlsx")
             if not os.path.exists(template_path):
                 template_path = "DinhDangNguoiO.xlsx" # fallback
-                
-            if not os.path.exists(template_path):
-                return {"error": "Không tìm thấy file mẫu DinhDangNguoiO.xlsx trong thư mục gốc."}
-                
-            shutil.copy(template_path, save_path)
-            
-            wb = openpyxl.load_workbook(save_path)
-            sheet = wb.active
+            if os.path.exists(template_path):
+                shutil.copy(template_path, save_path)
+                wb = openpyxl.load_workbook(save_path)
+                sheet = wb.active
+            else:
+                # No template — create workbook with matching 12-column layout
+                wb = openpyxl.Workbook()
+                sheet = wb.active
+                sheet.title = "Sheet1"
+                thin = Side(style='thin')
+                hdr_font = Font(name="Aptos Narrow", size=11)
+                hdr_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                hdr_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+                hdr = [(1,1,"Số TT"),(2,2,"Họ và tên người tạm trú"),(5,5,"Nơi đăng ký hộ khẩu thường trú"),
+                       (6,6,"Số giấy CCCD hoặc giấy tờ khác"),(7,7,"Nghề nghiệp"),(8,8,"Số phòng"),
+                       (9,9,"Lý do tạm trú"),(12,12,"Xác nhận của công an"),
+                       (3,4,"Năm sinh"),(10,11,"Thời gian tạm trú")]
+                for c1, c2, v in hdr:
+                    if c1 != c2:
+                        sheet.merge_cells(start_row=1, start_column=c1, end_row=1, end_column=c2)
+                    sheet.cell(row=1, column=c1, value=v).font = hdr_font
+                    sheet.cell(row=1, column=c1).alignment = hdr_align
+                    sheet.cell(row=1, column=c1).border = hdr_border
+                for m in ["A1:A2","B1:B2","E1:E2","F1:F2","G1:G2","H1:H2","I1:I2","L1:L2"]:
+                    sheet.merge_cells(m)
+                # Row 2 sub-headers
+                for c, v in {3:"Nam",4:"Nữ",10:"Ngày đến",11:"Ngày đi"}.items():
+                    sheet.cell(row=2, column=c, value=v).font = hdr_font
+                    sheet.cell(row=2, column=c).alignment = hdr_align
+                    sheet.cell(row=2, column=c).border = hdr_border
+                for col_letter, w in [('A',13),('B',19.45),('C',13),('D',13),('E',25.54),
+                                      ('F',26.36),('G',10.73),('H',13),('I',11.09),('J',8.18),('K',13),('L',18.36)]:
+                    sheet.column_dimensions[col_letter].width = w
+                wb.save(save_path)
             
             thin_border = Border(
                 left=Side(style='thin', color='000000'),
@@ -697,18 +779,21 @@ Trang thai: DA THANH TOAN (Hop le)
         if action == "select":
             # Detect joins based on table and select_str
             if table == "rooms":
+                # Always ensure zones is joined to filter by owner_id if requested
+                joins += " LEFT JOIN zones ON rooms.zone_id = zones.id "
                 if "zones" in select_str:
-                    joins += " LEFT JOIN zones ON rooms.zone_id = zones.id "
-                    select_cols += ", zones.id AS `zones.id`, zones.name AS `zones.name`"
+                    select_cols += ", zones.id AS `zones.id`, zones.name AS `zones.name`, zones.owner_id AS `zones.owner_id`"
                 if "tenants" in select_str:
                     joins += " LEFT JOIN (SELECT room_id, MIN(id) AS primary_contract_id FROM contracts WHERE status = 'active' GROUP BY room_id) AS pc ON rooms.id = pc.room_id "
                     joins += " LEFT JOIN contracts ON pc.primary_contract_id = contracts.id "
                     joins += " LEFT JOIN tenants ON contracts.tenant_id = tenants.id "
                     select_cols += ", tenants.id AS `tenants.id`, tenants.full_name AS `tenants.full_name`"
             elif table == "tenants":
+                # Join contracts and rooms to allow owner filtering
+                joins += " LEFT JOIN contracts ON tenants.id = contracts.tenant_id AND contracts.status = 'active' "
+                joins += " LEFT JOIN rooms ON contracts.room_id = rooms.id "
+                joins += " LEFT JOIN zones ON rooms.zone_id = zones.id "
                 if "rooms" in select_str:
-                    joins += " LEFT JOIN contracts ON tenants.id = contracts.tenant_id AND contracts.status = 'active' "
-                    joins += " LEFT JOIN rooms ON contracts.room_id = rooms.id "
                     select_cols += ", rooms.id AS `rooms.id`, rooms.name AS `rooms.name`, rooms.rent_price AS `rooms.rent_price`, rooms.area AS `rooms.area`, rooms.status AS `rooms.status`, rooms.zone_id AS `rooms.zone_id`, rooms.image_url AS `rooms.image_url`"
                     select_cols += ", contracts.id AS `contracts.id`, contracts.start_date AS `contracts.start_date`, contracts.status AS `contracts.status`"
             elif table == "contracts":
@@ -720,18 +805,44 @@ Trang thai: DA THANH TOAN (Hop le)
                 select_cols += ", tenants.id AS `tenants.id`, tenants.full_name AS `tenants.full_name`, tenants.phone AS `tenants.phone`, tenants.id_card AS `tenants.id_card`, tenants.id_card_date AS `tenants.id_card_date`, tenants.id_card_place AS `tenants.id_card_place`, tenants.hometown AS `tenants.hometown`, tenants.occupation AS `tenants.occupation`, tenants.avatar_url AS `tenants.avatar_url`"
             elif table == "invoices":
                 joins += " LEFT JOIN rooms ON invoices.room_id = rooms.id "
+                joins += " LEFT JOIN zones ON rooms.zone_id = zones.id "
                 joins += " LEFT JOIN tenants ON invoices.tenant_id = tenants.id "
                 select_cols += ", rooms.name AS `rooms.name`"
                 select_cols += ", tenants.full_name AS `tenants.full_name`, tenants.phone AS `tenants.phone`, tenants.id_card AS `tenants.id_card`"
             elif table == "zones":
                 if "rooms" in select_str:
-                    # In this case, we just want to count or check if rooms exist
                     joins += " LEFT JOIN rooms ON zones.id = rooms.zone_id "
                     select_cols += ", rooms.zone_id AS `rooms.zone_id`"
 
         # Build WHERE clause
         where_clauses = []
         params = []
+
+        # Detect if we have an owner_id filter passed from frontend
+        owner_id_val = None
+        cleaned_filters = []
+        if filters:
+            for f in filters:
+                if f.get("col") == "owner_id":
+                    owner_id_val = f.get("val")
+                else:
+                    cleaned_filters.append(f)
+            filters = cleaned_filters
+
+        # Apply multi-tenancy rules if owner_id_val is provided
+        if owner_id_val:
+            if table in ["zones", "expenses", "services"]:
+                where_clauses.append(f"{table}.owner_id = %s")
+                params.append(owner_id_val)
+            elif table == "accounts":
+                # Admins should see their own account AND any sub-accounts (staff/tenant) they own
+                where_clauses.append("(accounts.owner_id = %s OR accounts.id = %s)")
+                params.extend([owner_id_val, owner_id_val])
+            elif table in ["rooms", "contracts", "invoices", "tenants"]:
+                # Filter via zones table relation
+                where_clauses.append("zones.owner_id = %s")
+                params.append(owner_id_val)
+
         if filters:
             for f in filters:
                 col = f.get("col")
@@ -750,6 +861,12 @@ Trang thai: DA THANH TOAN (Hop le)
                         params.append(val)
                 elif op == "neq":
                     where_clauses.append(f"{db_col} != %s")
+                    params.append(val)
+                elif op == "gte":
+                    where_clauses.append(f"{db_col} >= %s")
+                    params.append(val)
+                elif op == "lte":
+                    where_clauses.append(f"{db_col} <= %s")
                     params.append(val)
                 elif op == "in":
                     placeholders = ", ".join(["%s"] * len(val))
@@ -815,6 +932,8 @@ Trang thai: DA THANH TOAN (Hop le)
             return {"data": data, "error": None}
             
         elif action == "delete":
+            if not where_clauses:
+                return {"error": "Delete without filters is not allowed — would delete entire table"}
             sql = f"DELETE FROM {table} {where_str}"
             db.execute_db(sql, params)
             return {"error": None}
@@ -1024,20 +1143,79 @@ Trang thai: DA THANH TOAN (Hop le)
             return {"error": f"Lỗi đọc file lưu trữ: {str(e)}"}
 
 
+def get_base_path():
+    """Return the base path for data files (handles PyInstaller packaging)."""
+    if getattr(sys, 'frozen', False):
+        return sys._MEIPASS
+    return os.path.dirname(os.path.abspath(__file__))
+
+def get_frontend_url():
+    is_prod = getattr(sys, 'frozen', False) or '--prod' in sys.argv
+
+    if is_prod:
+        dist_dir = os.path.join(get_base_path(), 'frontend_dist')
+        if not os.path.exists(dist_dir):
+            print(f'WARNING: frontend_dist not found at {dist_dir}')
+            print('Run npm run build in frontend/ first, or copy frontend/dist to backend/frontend_dist/')
+            sys.exit(1)
+        
+        class SilentHandler(SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=dist_dir, **kwargs)
+            def log_message(self, format, *args):
+                pass  # suppress HTTP server logs
+
+        # Use fixed port so WebView2 localStorage origin stays stable across restarts
+        base_port = 18080
+        server = None
+        for offset in range(10):
+            try:
+                server = HTTPServer(('127.0.0.1', base_port + offset), SilentHandler)
+                break
+            except OSError:
+                continue
+        if server is None:
+            raise RuntimeError(f'Could not bind to any port in range {base_port}-{base_port + 9}')
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        
+        print(f'Production mode: serving frontend on http://127.0.0.1:{port}')
+        return f'http://127.0.0.1:{port}', server
+    else:
+        return 'http://localhost:5173', None
+
+
 def main():
     api = Api()
-    # In development, pywebview will load Vite's local dev server URL
-    # In production, it would load the built index.html
+    
+    is_mobile = '--mobile' in sys.argv
+    frontend_url, http_server = get_frontend_url()
+    
+    if is_mobile:
+        title = 'App Quản lý Nhà Trọ (Mobile)'
+        width = 390
+        height = 800
+        min_size = (390, 600)
+    else:
+        title = 'App Quản lý Nhà Trọ'
+        width = 1280
+        height = 800
+        min_size = (1024, 768)
+
     window = webview.create_window(
-        'App Quản lý Nhà Trọ', 
-        'http://localhost:5173', 
-        width=1280, 
-        height=800,
-        min_size=(1024, 768),
+        title, 
+        frontend_url, 
+        width=width, 
+        height=height,
+        min_size=min_size,
         js_api=api
     )
     api._window = window
     webview.start(debug=True)
+
+    if http_server:
+        http_server.shutdown()
 
 if __name__ == '__main__':
     main()

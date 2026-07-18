@@ -201,6 +201,16 @@ export const RoomFormModal: React.FC<RoomFormModalProps> = ({
 
       onSuccess()
       onClose()
+      window.dispatchEvent(new CustomEvent('app-notification', {
+        detail: {
+          type: 'mutation',
+          title: mode === 'create' ? 'Thêm phòng thành công' : 'Cập nhật phòng thành công',
+          message: `Phòng ${roomName} đã được ${mode === 'create' ? 'thêm' : 'cập nhật'} thành công.`,
+          mutationInfo: mode === 'create'
+            ? { table: 'rooms', action: 'insert', newData: roomPayload }
+            : { table: 'rooms', action: 'update', recordId: editingRoomId, oldData: { name: roomName } }
+        }
+      }))
     } catch (err: any) {
       setFormError(err.message || 'Lỗi khi lưu phòng')
     } finally {
@@ -220,151 +230,154 @@ export const RoomFormModal: React.FC<RoomFormModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSaveRoom} className="p-6 space-y-4">
-          {formError && (
-            <div className="p-3 bg-rose-50 text-rose-800 text-xs font-bold rounded-[12px] border border-rose-100 text-center">
-              {formError}
-            </div>
-          )}
+        <form onSubmit={handleSaveRoom} className="flex flex-col max-h-[80vh] overflow-hidden">
+          <div className="p-6 space-y-4 overflow-y-auto flex-1">
+            {formError && (
+              <div className="p-3 bg-rose-50 text-rose-800 text-xs font-bold rounded-[12px] border border-rose-100 text-center">
+                {formError}
+              </div>
+            )}
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Tên/Số phòng</label>
-              <input
-                type="text"
-                required
-                value={roomName}
-                onChange={(e) => setRoomName(e.target.value)}
-                placeholder="P.101"
-                className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] focus:ring-1 focus:ring-[#1D3557] transition-all bg-white text-[#1C1B1F]"
-              />
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Tên/Số phòng</label>
+                <input
+                  type="text"
+                  required
+                  value={roomName}
+                  onChange={(e) => setRoomName(e.target.value)}
+                  placeholder="P.101"
+                  className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] focus:ring-1 focus:ring-[#1D3557] transition-all bg-white text-[#1C1B1F]"
+                />
+              </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Khu vực</label>
-              <select
-                value={roomZoneId}
-                onChange={(e) => setRoomZoneId(e.target.value)}
-                className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] bg-white text-[#49454F] font-semibold"
-              >
-                {zones.map(z => (
-                  <option key={z.id} value={z.id}>{z.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Giá thuê (đ/tháng)</label>
-              <input
-                type="number"
-                required
-                value={roomRentPrice}
-                onChange={(e) => setRoomRentPrice(Number(e.target.value))}
-                min={0}
-                className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] focus:ring-1 focus:ring-[#1D3557] transition-all bg-white text-[#1C1B1F] font-mono"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Diện tích (m²)</label>
-              <input
-                type="number"
-                required
-                value={roomArea}
-                onChange={(e) => setRoomArea(Number(e.target.value))}
-                min={0}
-                className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] focus:ring-1 focus:ring-[#1D3557] transition-all bg-white text-[#1C1B1F] font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Hình ảnh phòng</label>
-            <div className="h-28 w-full rounded-[16px] overflow-hidden border border-[#E1E2EC] bg-[#F3F4FD] relative flex items-center justify-center">
-              {roomImageUrl ? (
-                <>
-                  <img src={roomImageUrl} alt="Preview" className="w-full h-full object-cover" />
-                  <button
-                    type="button"
-                    onClick={() => setRoomImageUrl('')}
-                    className="absolute top-2 right-2 p-1.5 bg-rose-600/90 text-white rounded-full hover:bg-rose-600 transition-colors shadow-sm"
-                    title="Xóa ảnh"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </>
-              ) : (
-                <div className="text-center text-[#49454F] text-xs flex flex-col items-center gap-1 font-semibold">
-                  <ImageIcon className="h-6 w-6 text-[#49454F]/70" />
-                  Chưa chọn ảnh phòng
-                </div>
-              )}
-            </div>
-
-            <div className="relative">
-              <input
-                type="file"
-                id="room-file-upload-modal"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              <label
-                htmlFor="room-file-upload-modal"
-                className="w-full py-2.5 border border-[#79747E] rounded-full text-xs font-bold text-[#49454F] hover:bg-[#F3F4FD] transition-colors cursor-pointer flex items-center justify-center gap-2"
-              >
-                <Upload className="h-4 w-4 text-[#49454F]/80" />
-                Tải ảnh lên từ máy tính (Dưới 1MB)
-              </label>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Trạng thái phòng</label>
-            <div className="grid grid-cols-3 gap-2">
-              {['available', 'occupied', 'maintenance'].map(status => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setRoomStatus(status)}
-                  className={`py-2 px-3 text-xs font-bold rounded-full border text-center transition-all ${
-                    roomStatus === status
-                      ? 'bg-[#1D3557] border-[#1D3557] text-white shadow-sm'
-                      : 'bg-white border-[#79747E] text-[#49454F] hover:bg-[#F3F4FD]'
-                  }`}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Khu vực</label>
+                <select
+                  value={roomZoneId}
+                  onChange={(e) => setRoomZoneId(e.target.value)}
+                  className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] bg-white text-[#49454F] font-semibold"
                 >
-                  {status === 'available' ? 'Phòng trống' : status === 'occupied' ? 'Đang thuê' : 'Bảo trì'}
-                </button>
-              ))}
+                  {zones.map(z => (
+                    <option key={z.id} value={z.id}>{z.name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Tiện ích kèm theo</label>
-            <div className="grid grid-cols-3 gap-2 border border-[#E1E2EC] p-3 rounded-[20px] bg-[#F3F4FD]/40">
-              {AVAILABLE_UTILITIES.map(util => {
-                const isChecked = roomUtilities.includes(util)
-                return (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Giá thuê (đ/tháng)</label>
+                <input
+                  type="number"
+                  required
+                  value={roomRentPrice}
+                  onChange={(e) => setRoomRentPrice(Number(e.target.value))}
+                  min={0}
+                  className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] focus:ring-1 focus:ring-[#1D3557] transition-all bg-white text-[#1C1B1F] font-mono"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Diện tích (m²)</label>
+                <input
+                  type="number"
+                  required
+                  value={roomArea}
+                  onChange={(e) => setRoomArea(Number(e.target.value))}
+                  min={0}
+                  className="w-full px-4 py-2 border border-[#79747E] rounded-full text-sm focus:outline-none focus:border-[#1D3557] focus:ring-1 focus:ring-[#1D3557] transition-all bg-white text-[#1C1B1F] font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Hình ảnh phòng</label>
+              <div className="h-28 w-full rounded-[16px] overflow-hidden border border-[#E1E2EC] bg-[#F3F4FD] relative flex items-center justify-center">
+                {roomImageUrl ? (
+                  <>
+                    <img src={roomImageUrl} alt="Preview" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setRoomImageUrl('')}
+                      className="absolute top-2 right-2 p-1.5 bg-rose-600/90 text-white rounded-full hover:bg-rose-600 transition-colors shadow-sm"
+                      title="Xóa ảnh"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </>
+                ) : (
+                  <div className="text-center text-[#49454F] text-xs flex flex-col items-center gap-1 font-semibold">
+                    <ImageIcon className="h-6 w-6 text-[#49454F]/70" />
+                    Chưa chọn ảnh phòng
+                  </div>
+                )}
+              </div>
+
+              <div className="relative">
+                <input
+                  type="file"
+                  id="room-file-upload-modal"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+                <label
+                  htmlFor="room-file-upload-modal"
+                  className="w-full py-2.5 border border-[#79747E] rounded-full text-xs font-bold text-[#49454F] hover:bg-[#F3F4FD] transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <Upload className="h-4 w-4 text-[#49454F]/80" />
+                  Tải ảnh lên từ máy tính (Dưới 1MB)
+                </label>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Trạng thái phòng</label>
+              <div className="grid grid-cols-3 gap-2">
+                {['available', 'occupied', 'maintenance'].map(status => (
                   <button
-                    key={util}
+                    key={status}
                     type="button"
-                    onClick={() => handleToggleUtility(util)}
-                    className={`py-1.5 px-2.5 text-[11px] font-bold rounded-full border text-center transition-all ${
-                      isChecked
-                        ? 'bg-[#1D3557]/15 border-[#1D3557] text-[#1D3557]'
-                        : 'bg-white border-[#79747E] text-[#49454F]'
-                    }`}
+                    onClick={() => setRoomStatus(status)}
+                    className="py-2 px-1 text-xs font-bold rounded-full border text-center transition-all bg-white border-[#79747E] text-[#49454F] hover:bg-[#F3F4FD] focus:outline-none"
+                    style={{
+                      backgroundColor: roomStatus === status ? '#1D3557' : '',
+                      color: roomStatus === status ? '#ffffff' : '',
+                      borderColor: roomStatus === status ? '#1D3557' : ''
+                    }}
                   >
-                    {util}
+                    {status === 'available' ? 'Phòng trống' : status === 'occupied' ? 'Đang thuê' : 'Bảo trì'}
                   </button>
-                )
-              })}
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-[#49454F] uppercase tracking-wider">Tiện ích kèm theo</label>
+              <div className="grid grid-cols-3 gap-2 border border-[#E1E2EC] p-3 rounded-[20px] bg-[#F3F4FD]/40">
+                {AVAILABLE_UTILITIES.map(util => {
+                  const isChecked = roomUtilities.includes(util)
+                  return (
+                    <button
+                      key={util}
+                      type="button"
+                      onClick={() => handleToggleUtility(util)}
+                      className={`py-1.5 px-1 text-[10px] md:text-[11px] font-bold rounded-full border text-center transition-all ${
+                        isChecked
+                          ? 'bg-[#1D3557]/15 border-[#1D3557] text-[#1D3557]'
+                          : 'bg-white border-[#79747E] text-[#49454F]'
+                      }`}
+                    >
+                      {util}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#E1E2EC]">
+          <div className="flex items-center justify-end gap-3 p-6 border-t border-[#E1E2EC] bg-slate-50 shrink-0">
             <button
               type="button"
               onClick={onClose}

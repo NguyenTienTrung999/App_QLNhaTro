@@ -2,6 +2,11 @@ import React, { useEffect, useState } from 'react'
 import { Search, Eye, Download, FileText, CheckCircle2, Clock, X, Trash2, Calendar, CreditCard, DollarSign } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 
+interface InvoicesViewProps {
+  preselectedInvoiceId?: string | null
+  onClearInvoice?: () => void
+}
+
 interface Invoice {
   id: string
   room_id: string
@@ -36,7 +41,7 @@ interface Invoice {
   tenant_citizen_id?: string
 }
 
-export const InvoicesView: React.FC = () => {
+export const InvoicesView: React.FC<InvoicesViewProps> = ({ preselectedInvoiceId, onClearInvoice }) => {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
@@ -59,6 +64,23 @@ export const InvoicesView: React.FC = () => {
   const [archivedInvoices, setArchivedInvoices] = useState<any[]>([])
   const [selectedArchiveYear, setSelectedArchiveYear] = useState<string | null>(null)
   const [archivingInProgress, setArchivingInProgress] = useState(false)
+
+  // Custom Confirmation Dialog State
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean
+    title: string
+    message: string
+    showCancel?: boolean
+    type?: 'success' | 'error' | 'warning' | 'danger'
+    onConfirm: () => void
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    showCancel: true,
+    type: 'warning',
+    onConfirm: () => {}
+  })
 
   // Get current and last month dynamically for Hot Tier filtering
   const dateInfo = (() => {
@@ -94,26 +116,53 @@ export const InvoicesView: React.FC = () => {
   }
 
   async function runArchiving() {
-    if (!confirm('Bạn có chắc chắn muốn cất kho dữ liệu các năm cũ (từ 3 năm trước trở về trước) không?\nDữ liệu này sẽ được xóa khỏi cơ sở dữ liệu MySQL hoạt động và nén thành tệp lưu trữ.')) {
-      return
-    }
-    setArchivingInProgress(true)
-    const pywebview = (window as any).pywebview
-    if (pywebview && pywebview.api && pywebview.api.archive_cold_invoices) {
-      try {
-        const res = await pywebview.api.archive_cold_invoices()
-        if (res.status === 'success') {
-          alert(res.message || 'Cất kho thành công!')
-          await loadInvoices()
-          await loadArchives()
-        } else if (res.error) {
-          alert(`Lỗi cất kho: ${res.error}`)
+    setConfirmModal({
+      isOpen: true,
+      title: 'Xác nhận cất kho',
+      message: 'Bạn có chắc chắn muốn cất kho dữ liệu các năm cũ (từ 3 năm trước trở về trước) không?\n\nDữ liệu này sẽ được xóa khỏi cơ sở dữ liệu MySQL hoạt động và nén thành tệp lưu trữ.',
+      showCancel: true,
+      type: 'warning',
+      onConfirm: async () => {
+        setArchivingInProgress(true)
+        const pywebview = (window as any).pywebview
+        if (pywebview && pywebview.api && pywebview.api.archive_cold_invoices) {
+          try {
+            const res = await pywebview.api.archive_cold_invoices()
+            if (res.status === 'success') {
+              setConfirmModal({
+                isOpen: true,
+                title: 'Thành công',
+                message: res.message || 'Cất kho thành công!',
+                showCancel: false,
+                type: 'success',
+                onConfirm: () => {}
+              })
+              await loadInvoices()
+              await loadArchives()
+            } else if (res.error) {
+              setConfirmModal({
+                isOpen: true,
+                title: 'Lỗi cất kho',
+                message: `Lỗi cất kho: ${res.error}`,
+                showCancel: false,
+                type: 'error',
+                onConfirm: () => {}
+              })
+            }
+          } catch (e: any) {
+            setConfirmModal({
+              isOpen: true,
+              title: 'Lỗi hệ thống',
+              message: `Lỗi hệ thống: ${e.message}`,
+              showCancel: false,
+              type: 'error',
+              onConfirm: () => {}
+            })
+          }
         }
-      } catch (e: any) {
-        alert(`Lỗi hệ thống: ${e.message}`)
+        setArchivingInProgress(false)
       }
-    }
-    setArchivingInProgress(false)
+    })
   }
 
   async function viewArchiveData(filename: string, year: string) {
@@ -126,10 +175,24 @@ export const InvoicesView: React.FC = () => {
           setArchivedInvoices(res.data || [])
           setSelectedArchiveYear(year)
         } else if (res.error) {
-          alert(`Không thể đọc tệp lưu trữ: ${res.error}`)
+          setConfirmModal({
+            isOpen: true,
+            title: 'Lỗi',
+            message: `Không thể đọc tệp lưu trữ: ${res.error}`,
+            showCancel: false,
+            type: 'error',
+            onConfirm: () => {}
+          })
         }
       } catch (e: any) {
-        alert(`Lỗi: ${e.message}`)
+        setConfirmModal({
+          isOpen: true,
+          title: 'Lỗi',
+          message: `Lỗi: ${e.message}`,
+          showCancel: false,
+          type: 'error',
+          onConfirm: () => {}
+        })
       }
     }
     setLoading(false)
@@ -163,6 +226,21 @@ export const InvoicesView: React.FC = () => {
     window.addEventListener('refresh-active-view', handleRefresh)
     return () => window.removeEventListener('refresh-active-view', handleRefresh)
   }, [])
+
+  // Auto-open invoice detail when navigated from notification
+  useEffect(() => {
+    if (preselectedInvoiceId && invoices.length > 0) {
+      const inv = invoices.find(i => i.id === preselectedInvoiceId)
+      if (inv) {
+        setSelectedInvoice(inv)
+        setPaymentMethod((inv.payment_method as any) || 'transfer')
+        setAmountPaidInput(inv.amount_paid !== undefined ? String(inv.amount_paid) : '')
+        setModalMessage(null)
+        setIsDetailOpen(true)
+        onClearInvoice?.()
+      }
+    }
+  }, [preselectedInvoiceId, invoices])
 
   const handleOpenDetail = (inv: Invoice) => {
     setSelectedInvoice(inv)
@@ -216,6 +294,7 @@ export const InvoicesView: React.FC = () => {
 
       // Refresh both active list and modal view
       await loadInvoices()
+      window.dispatchEvent(new Event('refresh-active-view'))
       if (selectedInvoice && selectedInvoice.id === invoiceId) {
         setSelectedInvoice({
           ...selectedInvoice,
@@ -232,33 +311,69 @@ export const InvoicesView: React.FC = () => {
   }
 
   const handleDeleteInvoice = async (invoiceId: string) => {
-    if (!confirm('Bạn có chắc chắn muốn xóa hóa đơn này không?')) return
-
-    try {
-      const { error } = await supabase.from('invoices').delete().eq('id', invoiceId)
-      if (error) throw error
-      setIsDetailOpen(false)
-      setSelectedInvoice(null)
-      loadInvoices()
-    } catch (err: any) {
-      alert(`Lỗi xóa hóa đơn: ${err.message}`)
-    }
+    setConfirmModal({
+      isOpen: true,
+      title: 'Xác nhận xóa',
+      message: 'Bạn có chắc chắn muốn xóa hóa đơn này không?',
+      showCancel: true,
+      type: 'danger',
+      onConfirm: async () => {
+        try {
+          const { error } = await supabase.from('invoices').delete().eq('id', invoiceId)
+          if (error) throw error
+          setIsDetailOpen(false)
+          setSelectedInvoice(null)
+          loadInvoices()
+          window.dispatchEvent(new Event('refresh-active-view'))
+        } catch (err: any) {
+          setConfirmModal({
+            isOpen: true,
+            title: 'Lỗi',
+            message: `Lỗi xóa hóa đơn: ${err.message}`,
+            showCancel: false,
+            type: 'error',
+            onConfirm: () => {}
+          })
+        }
+      }
+    })
   }
 
   const handleExportPDF = async (inv: Invoice) => {
     const api = (window as any).pywebview?.api
     if (!api) {
-      alert('Tính năng xuất PDF chỉ hoạt động khi chạy ứng dụng desktop.')
+      setConfirmModal({
+        isOpen: true,
+        title: 'Tính năng giới hạn',
+        message: 'Tính năng xuất PDF chỉ hoạt động khi chạy ứng dụng desktop.',
+        showCancel: false,
+        type: 'warning',
+        onConfirm: () => {}
+      })
       return
     }
     try {
       const result = await api.export_invoice_pdf(inv)
       if (result?.status === 'cancelled') return
       if (result?.error) {
-        alert(`Lỗi xuất PDF: ${result.error}`)
+        setConfirmModal({
+          isOpen: true,
+          title: 'Lỗi xuất PDF',
+          message: `Lỗi xuất PDF: ${result.error}`,
+          showCancel: false,
+          type: 'error',
+          onConfirm: () => {}
+        })
       }
     } catch (err: any) {
-      alert(`Lỗi: ${err.message}`)
+      setConfirmModal({
+        isOpen: true,
+        title: 'Lỗi',
+        message: `Lỗi: ${err.message}`,
+        showCancel: false,
+        type: 'error',
+        onConfirm: () => {}
+      })
     }
   }
 
@@ -368,82 +483,82 @@ export const InvoicesView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Tabs and Filters Row */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_5px_15px_rgba(0,0,0,0.01)]">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200/80 shadow-[0_5px_15px_rgba(0,0,0,0.01)]">
         {/* 3-Tier Storage Tab Switcher */}
-        <div className="flex bg-[#F3F4FD] p-1 rounded-2xl text-xs font-bold w-full sm:w-auto inline-flex border border-[#E1E2EC]/40 shrink-0">
+        <div className="flex bg-[#F3F4FD] p-1 rounded-xl text-xs font-bold w-full sm:w-auto border border-[#E1E2EC]/40 shrink-0">
           <button
             onClick={() => {
               setActiveInvoiceTab('hot')
               setSelectedArchiveYear(null)
             }}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl transition-all ${
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg transition-all ${
               activeInvoiceTab === 'hot'
                 ? 'bg-[#1D3557] text-white shadow-sm'
                 : 'text-[#49454F] hover:text-[#1C1B1F]'
             }`}
           >
-            🔥 Hóa đơn hiện hành
+            <span className="text-[10px] md:text-xs">🔥 Hiện hành</span>
           </button>
           <button
             onClick={() => {
               setActiveInvoiceTab('warm')
               setSelectedArchiveYear(null)
             }}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl transition-all ${
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg transition-all ${
               activeInvoiceTab === 'warm'
                 ? 'bg-[#1D3557] text-white shadow-sm'
                 : 'text-[#49454F] hover:text-[#1C1B1F]'
             }`}
           >
-            🌤️ Tra cứu lịch sử
+            <span className="text-[10px] md:text-xs">🌤️ Lịch sử</span>
           </button>
           <button
             onClick={() => {
               setActiveInvoiceTab('cold')
               setSelectedArchiveYear(null)
             }}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl transition-all ${
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg transition-all ${
               activeInvoiceTab === 'cold'
                 ? 'bg-[#1D3557] text-white shadow-sm'
                 : 'text-[#49454F] hover:text-[#1C1B1F]'
             }`}
           >
-            ❄️ Kho hồ sơ cũ
+            <span className="text-[10px] md:text-xs">❄️ Kho lưu trữ</span>
           </button>
         </div>
 
         {/* Search and Filters inside Tab row */}
         {(activeInvoiceTab !== 'cold' || selectedArchiveYear !== null) && (
-          <div className="flex items-center gap-3 w-full lg:w-auto flex-1 lg:justify-end">
-            <div className="relative flex-1 max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto flex-1 lg:justify-end">
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <input
                 type="text"
                 placeholder="Tìm theo phòng, khách..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 border border-slate-200/80 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] transition-all bg-slate-50/30 text-slate-800"
+                className="w-full pl-9 pr-3 py-1.5 border border-slate-200/80 rounded-lg text-xs focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] transition-all bg-slate-50/30 text-slate-800"
               />
             </div>
 
             {selectedArchiveYear === null && (
-              <>
+              <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
                 {/* Time / Sort Filter */}
                 <select
                   value={selectedSort}
                   onChange={(e) => setSelectedSort(e.target.value)}
-                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 font-medium text-slate-700"
+                  className="px-2 py-1.5 border border-slate-200 rounded-lg text-[10px] md:text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 font-medium text-slate-700 w-full"
                 >
                   <option value="newest">Mới nhất</option>
                   <option value="oldest">Cũ nhất</option>
-                  <option value="this_month">Tháng này ({currentMonthStr})</option>
+                  <option value="this_month">Tháng này</option>
                 </select>
 
                 {/* Status Filter */}
                 <select
                   value={selectedStatus}
                   onChange={(e) => setSelectedStatus(e.target.value)}
-                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 font-medium text-slate-700"
+                  className="px-2 py-1.5 border border-slate-200 rounded-lg text-[10px] md:text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 font-medium text-slate-700 w-full"
                 >
                   <option value="all">Tất cả Trạng thái</option>
                   <option value="paid">Đã thanh toán</option>
@@ -452,7 +567,7 @@ export const InvoicesView: React.FC = () => {
                   <option value="almost_expired">Sắp hết hạn</option>
                   <option value="overdue">Quá hạn</option>
                 </select>
-              </>
+              </div>
             )}
           </div>
         )}
@@ -473,81 +588,102 @@ export const InvoicesView: React.FC = () => {
       {activeInvoiceTab !== 'cold' || selectedArchiveYear !== null ? (
         <>
           {/* Quick Statistics Summary Card Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center gap-3 text-slate-700">
-              <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl shrink-0">
-                <FileText className="h-5 w-5" />
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="bg-white p-2.5 md:p-4 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2 text-slate-700">
+              <div className="p-1.5 md:p-2.5 bg-blue-50 text-blue-600 rounded-lg shrink-0">
+                <FileText className="h-4.5 w-4.5 md:h-5 md:w-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Tổng hóa đơn</p>
-                <p className="text-sm font-extrabold text-slate-800 truncate">{stats.total} hóa đơn</p>
+                <p className="text-[8px] md:text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Tổng hóa đơn</p>
+                <p className="text-xs md:text-sm font-extrabold text-slate-800 truncate">{stats.total} HĐ</p>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center gap-3 text-slate-700">
-              <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
-                <CheckCircle2 className="h-5 w-5" />
+            <div className="bg-white p-2.5 md:p-4 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2 text-slate-700">
+              <div className="p-1.5 md:p-2.5 bg-emerald-50 text-emerald-600 rounded-lg shrink-0">
+                <CheckCircle2 className="h-4.5 w-4.5 md:h-5 md:w-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Đã thu đủ</p>
-                <p className="text-sm font-extrabold text-emerald-600 truncate">{stats.paid} hóa đơn</p>
+                <p className="text-[8px] md:text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Đã thu đủ</p>
+                <p className="text-xs md:text-sm font-extrabold text-emerald-600 truncate">{stats.paid} HĐ</p>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center gap-3 text-slate-700">
-              <div className="p-2.5 bg-sky-50 text-sky-600 rounded-xl shrink-0">
-                <FileText className="h-5 w-5 text-sky-500" />
+            <div className="bg-white p-2.5 md:p-4 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2 text-slate-700">
+              <div className="p-1.5 md:p-2.5 bg-sky-50 text-sky-600 rounded-lg shrink-0">
+                <FileText className="h-4.5 w-4.5 md:h-5 md:w-5 text-sky-500" />
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Nợ một phần</p>
-                <p className="text-sm font-extrabold text-sky-600 truncate">{stats.partiallyPaid} hóa đơn</p>
+                <p className="text-[8px] md:text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Nợ một phần</p>
+                <p className="text-xs md:text-sm font-extrabold text-sky-600 truncate">{stats.partiallyPaid} HĐ</p>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center gap-3 text-slate-700">
-              <div className="p-2.5 bg-slate-100 text-slate-600 rounded-xl shrink-0">
-                <FileText className="h-5 w-5 text-slate-500" />
+            <div className="bg-white p-2.5 md:p-4 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2 text-slate-700">
+              <div className="p-1.5 md:p-2.5 bg-slate-100 text-slate-600 rounded-lg shrink-0">
+                <FileText className="h-4.5 w-4.5 md:h-5 md:w-5 text-slate-500" />
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Chưa thanh toán</p>
-                <p className="text-sm font-extrabold text-slate-500 truncate">{stats.unpaid} hóa đơn</p>
+                <p className="text-[8px] md:text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Chưa đóng</p>
+                <p className="text-xs md:text-sm font-extrabold text-slate-500 truncate">{stats.unpaid} HĐ</p>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center gap-3 text-slate-700">
-              <div className="p-2.5 bg-amber-50 text-amber-600 rounded-xl shrink-0">
-                <Clock className="h-5 w-5" />
+            <div className="bg-white p-2.5 md:p-4 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2 text-slate-700">
+              <div className="p-1.5 md:p-2.5 bg-amber-50 text-amber-600 rounded-lg shrink-0">
+                <Clock className="h-4.5 w-4.5 md:h-5 md:w-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Sắp đến hạn</p>
-                <p className="text-sm font-extrabold text-amber-600 truncate">{stats.almostExpired} hóa đơn</p>
+                <p className="text-[8px] md:text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Sắp đến hạn</p>
+                <p className="text-xs md:text-sm font-extrabold text-amber-600 truncate">{stats.almostExpired} HĐ</p>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center gap-3 text-slate-700">
-              <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl shrink-0">
-                <Clock className="h-5 w-5" />
+            <div className="bg-white p-2.5 md:p-4 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2 text-slate-700">
+              <div className="p-1.5 md:p-2.5 bg-rose-50 text-rose-600 rounded-lg shrink-0">
+                <Clock className="h-4.5 w-4.5 md:h-5 md:w-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Quá hạn</p>
-                <p className="text-sm font-extrabold text-rose-600 truncate">{stats.overdue} hóa đơn</p>
+                <p className="text-[8px] md:text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">Quá hạn</p>
+                <p className="text-xs md:text-sm font-extrabold text-rose-600 truncate">{stats.overdue} HĐ</p>
               </div>
             </div>
           </div>
 
           {/* Invoices Table */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.02)] overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm text-slate-600">
+            <div 
+              className="overflow-x-auto cursor-grab active:cursor-grabbing select-none"
+              onMouseDown={(e) => {
+                const container = e.currentTarget;
+                const startX = e.pageX - container.offsetLeft;
+                const scrollLeft = container.scrollLeft;
+                
+                const handleMouseMove = (moveEvent: MouseEvent) => {
+                  const x = moveEvent.pageX - container.offsetLeft;
+                  const walk = (x - startX) * 1.5;
+                  container.scrollLeft = scrollLeft - walk;
+                };
+                
+                const handleMouseUp = () => {
+                  document.removeEventListener('mousemove', handleMouseMove);
+                  document.removeEventListener('mouseup', handleMouseUp);
+                };
+                
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', handleMouseUp);
+              }}
+            >
+              <table className="w-full border-collapse text-left text-sm text-slate-600 min-w-[750px]">
                 <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-100">
                   <tr>
-                    <th className="px-6 py-4">Phòng</th>
-                    <th className="px-6 py-4">Khách thuê</th>
-                    <th className="px-6 py-4">Kỳ hóa đơn</th>
-                    <th className="px-6 py-4">Tổng tiền hóa đơn</th>
-                    <th className="px-6 py-4">Ngày thu</th>
-                    <th className="px-6 py-4">Trạng thái</th>
-                    <th className="px-6 py-4 text-right">Thao tác</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Phòng</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Khách thuê</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Kỳ hóa đơn</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Tổng tiền hóa đơn</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Ngày thu</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-6 py-4 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -558,14 +694,14 @@ export const InvoicesView: React.FC = () => {
                   ) : (selectedArchiveYear !== null ? filteredArchivedInvoices : filteredInvoices).length > 0 ? (
                     (selectedArchiveYear !== null ? filteredArchivedInvoices : filteredInvoices).map((inv) => (
                       <tr key={inv.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="px-6 py-4 font-semibold text-slate-800">Phòng {inv.rooms?.name || inv.room_name || 'N/A'}</td>
-                        <td className="px-6 py-4 font-medium text-slate-700">{inv.tenants?.full_name || inv.tenant_name || 'N/A'}</td>
-                        <td className="px-6 py-4 font-mono text-slate-500">{inv.billing_month}</td>
-                        <td className="px-6 py-4 font-mono font-bold text-[#1D3557]">
+                        <td className="px-6 py-4 font-semibold text-slate-800 whitespace-nowrap">Phòng {inv.rooms?.name || inv.room_name || 'N/A'}</td>
+                        <td className="px-6 py-4 font-medium text-slate-700 whitespace-nowrap">{inv.tenants?.full_name || inv.tenant_name || 'N/A'}</td>
+                        <td className="px-6 py-4 font-mono text-slate-500 whitespace-nowrap">{inv.billing_month}</td>
+                        <td className="px-6 py-4 font-mono font-bold text-[#1D3557] whitespace-nowrap">
                           {Number(inv.total_amount).toLocaleString('vi-VN')}đ
                         </td>
-                        <td className="px-6 py-4 font-mono text-slate-500">{inv.payment_date || '—'}</td>
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 font-mono text-slate-500 whitespace-nowrap">{inv.payment_date || '—'}</td>
+                        <td className="px-6 py-4 whitespace-nowrap">
                           {(() => {
                             const s = getInvoiceStatus(inv)
                             return (
@@ -600,7 +736,7 @@ export const InvoicesView: React.FC = () => {
                             )
                           })()}
                         </td>
-                        <td className="px-6 py-4 text-right space-x-2">
+                        <td className="px-6 py-4 text-right space-x-2 whitespace-nowrap">
                           <button
                             onClick={() => handleOpenDetail(inv)}
                             className="p-1.5 text-slate-400 hover:text-[#1D3557] rounded-lg hover:bg-slate-50 transition-colors"
@@ -880,7 +1016,7 @@ export const InvoicesView: React.FC = () => {
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="text-[11px] font-semibold text-slate-500">Số tiền khách đã trả *</label>
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="number"
                           value={amountPaidInput}
@@ -891,20 +1027,20 @@ export const InvoicesView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setAmountPaidInput(String(selectedInvoice.total_amount))}
-                          className="px-3.5 py-2 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-100 hover:bg-emerald-100/80 transition-all shrink-0"
+                          className="w-full sm:w-auto px-3.5 py-2 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-100 hover:bg-emerald-100/80 transition-all shrink-0 text-center"
                         >
                           Trả đủ 100%
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-100">
-                      <span className="font-semibold text-slate-500 uppercase">Hình thức thanh toán:</span>
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-col gap-2 pt-1.5 border-t border-slate-100">
+                      <span className="font-semibold text-slate-500 uppercase text-[10px] md:text-xs">Hình thức thanh toán:</span>
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => setPaymentMethod('transfer')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border text-center ${
                             paymentMethod === 'transfer'
                               ? 'bg-[#1D3557] text-white border-[#1D3557] shadow-sm'
                               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -915,7 +1051,7 @@ export const InvoicesView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setPaymentMethod('cash')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border text-center ${
                             paymentMethod === 'cash'
                               ? 'bg-[#1D3557] text-white border-[#1D3557] shadow-sm'
                               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -961,6 +1097,57 @@ export const InvoicesView: React.FC = () => {
                 className="px-5 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-sm font-semibold transition-all"
               >
                 Đóng lại
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmModal.isOpen && (
+        <div className="fixed inset-0 bg-[#1C1B1F]/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[28px] max-w-md w-full p-6 border border-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              {confirmModal.type === 'success' ? (
+                <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-2xl">
+                  <CheckCircle2 className="h-6 w-6" />
+                </div>
+              ) : confirmModal.type === 'error' ? (
+                <div className="p-2.5 bg-rose-50 text-rose-600 rounded-2xl">
+                  <X className="h-6 w-6" />
+                </div>
+              ) : (
+                <div className="p-2.5 bg-amber-50 text-amber-600 rounded-2xl">
+                  <Clock className="h-6 w-6 text-amber-500" />
+                </div>
+              )}
+              <h3 className="font-extrabold text-lg text-[#1C1B1F]">{confirmModal.title}</h3>
+            </div>
+            <p className="text-sm text-[#49454F] font-medium leading-relaxed whitespace-pre-line">{confirmModal.message}</p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              {confirmModal.showCancel !== false && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal({ ...confirmModal, isOpen: false })}
+                  className="px-5 py-2.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-xs font-semibold"
+                >
+                  Hủy bỏ
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmModal({ ...confirmModal, isOpen: false })
+                  confirmModal.onConfirm()
+                }}
+                className={`px-5 py-2.5 rounded-xl text-xs font-bold shadow-sm ${
+                  confirmModal.type === 'success'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : confirmModal.type === 'error' || confirmModal.type === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-[#1D3557] hover:bg-[#1D3557]/90 text-white'
+                }`}
+              >
+                {confirmModal.showCancel === false ? 'Đã hiểu' : 'Xác nhận'}
               </button>
             </div>
           </div>

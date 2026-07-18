@@ -60,6 +60,7 @@ export const RoomsView: React.FC = () => {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null)
   const [activeRoomContracts, setActiveRoomContracts] = useState<Contract[]>([])
   const [activeRoomInvoices, setActiveRoomInvoices] = useState<Invoice[]>([])
+  const [roomExpenses, setRoomExpenses] = useState<any[]>([])
   const [loadingRoomDetails, setLoadingRoomDetails] = useState(false)
 
   // Form Modal state
@@ -84,20 +85,55 @@ export const RoomsView: React.FC = () => {
     onConfirm: () => {}
   })
 
+  // Grab to scroll states for payment history table
+  const paymentTableRef = React.useRef<HTMLDivElement>(null)
+  const [isPaymentMouseDown, setIsPaymentMouseDown] = useState(false)
+  const [paymentStartX, setPaymentStartX] = useState(0)
+  const [paymentScrollLeft, setPaymentScrollLeft] = useState(0)
+
+  const handlePaymentMouseDown = (e: React.MouseEvent) => {
+    const container = paymentTableRef.current
+    if (!container) return
+    setIsPaymentMouseDown(true)
+    setPaymentStartX(e.pageX - container.offsetLeft)
+    setPaymentScrollLeft(container.scrollLeft)
+  }
+
+  const handlePaymentMouseLeaveOrUp = () => {
+    setIsPaymentMouseDown(false)
+  }
+
+  const handlePaymentMouseMove = (e: React.MouseEvent) => {
+    if (!isPaymentMouseDown) return
+    e.preventDefault()
+    const container = paymentTableRef.current
+    if (!container) return
+    const x = e.pageX - container.offsetLeft
+    const walk = (x - paymentStartX) * 1.5
+    container.scrollLeft = paymentScrollLeft - walk
+  }
+
   async function loadRoomsData() {
     setLoading(true)
     try {
       const { data: zonesData } = await supabase.from('zones').select('*')
       setZones(zonesData || [])
 
-      const { data: roomsData } = await supabase.from('rooms').select('*, zones(id, name), tenants(id, full_name)')
-      
+      const { data: roomsData } = await supabase.from('rooms').select('*')
+      const { data: contractTenants } = await supabase
+        .from('contracts')
+        .select('room_id, tenants(id, full_name)')
+        .eq('status', 'active')
+
       if (roomsData) {
         const loadedRooms = roomsData.map((room: any) => {
-          let tenantName = room.tenants?.full_name || ''
+          const contractInfo = (contractTenants || []).find((c: any) => c.room_id === room.id)
+          const tenant = contractInfo?.tenants
+          const zone = (zonesData || []).find((z: any) => z.id === room.zone_id)
+          let tenantName = tenant?.full_name || ''
           let dynamicStatus = room.status
 
-          if (room.tenants?.id) {
+          if (tenant?.id) {
             dynamicStatus = 'occupied'
           } else if (room.status === 'occupied') {
             dynamicStatus = 'available'
@@ -106,7 +142,8 @@ export const RoomsView: React.FC = () => {
           return {
             ...room,
             status: dynamicStatus,
-            tenant_name: tenantName
+            tenant_name: tenantName,
+            zones: zone || null
           }
         })
         setRooms(loadedRooms as any)
@@ -136,6 +173,14 @@ export const RoomsView: React.FC = () => {
         .order('billing_month', { ascending: false })
       
       setActiveRoomInvoices(invoicesData || [])
+
+      const { data: expensesData } = await supabase
+        .from('expenses')
+        .select('*')
+        .eq('room_id', roomId)
+        .order('expense_date', { ascending: false })
+
+      setRoomExpenses(expensesData || [])
     } catch (error) {
       console.error('Error loading room details:', error)
     } finally {
@@ -189,12 +234,14 @@ export const RoomsView: React.FC = () => {
       type: 'warning',
       onConfirm: async () => {
         try {
+          await supabase.from('contracts').delete().eq('room_id', roomId)
+          await supabase.from('invoices').delete().eq('room_id', roomId)
           const { error } = await supabase.from('rooms').delete().eq('id', roomId)
           if (error) {
             setConfirmModal({
               isOpen: true,
               title: 'Không thể xóa',
-              message: `Không thể xóa phòng này.\nChi tiết: ${error.message || 'Ràng buộc dữ liệu (hợp đồng/hóa đơn) có thể đang tồn tại.'}`,
+              message: `Không thể xóa phòng này.\nChi tiết: ${error.message}`,
               showCancel: false,
               type: 'error',
               onConfirm: () => {}
@@ -202,6 +249,7 @@ export const RoomsView: React.FC = () => {
             console.error(error)
           } else {
             await loadRoomsData()
+            window.dispatchEvent(new Event('refresh-active-view'))
             setSelectedRoomId(null)
             setConfirmModal({
               isOpen: true,
@@ -275,16 +323,16 @@ export const RoomsView: React.FC = () => {
                   Chi tiết Phòng {currentRoom.name}
                 </span>
               </nav>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center flex-wrap gap-2 md:gap-3">
                 <button 
                   onClick={() => setSelectedRoomId(null)}
-                  className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors"
+                  className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors shrink-0"
                   title="Quay lại"
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
-                <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Phòng {currentRoom.name}</h2>
-                <span className={`inline-flex px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border ${
+                <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Phòng {currentRoom.name}</h2>
+                <span className={`inline-flex px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border shrink-0 whitespace-nowrap ${
                   currentRoom.status === 'occupied'
                     ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
                     : currentRoom.status === 'available'
@@ -296,24 +344,24 @@ export const RoomsView: React.FC = () => {
               </div>
               <p className="text-sm text-slate-500 mt-1">Phân loại: Căn hộ Studio cao cấp · {currentRoom.area} m² diện tích</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center flex-wrap gap-2 md:gap-3">
               <button 
                 onClick={() => handleOpenEditModal(currentRoom)}
-                className="flex items-center gap-2 px-5 py-2.5 bg-white border border-slate-200 hover:border-slate-300 text-slate-700 font-semibold text-sm rounded-xl transition-all shadow-sm"
+                className="flex items-center gap-1.5 px-3 md:px-5 py-2 md:py-2.5 bg-white border border-slate-200 hover:border-slate-300 text-slate-700 font-semibold text-xs md:text-sm rounded-xl transition-all shadow-sm shrink-0"
               >
-                <Edit className="h-4 w-4" />
+                <Edit className="h-3.5 w-3.5" />
                 Chỉnh sửa phòng
               </button>
               <button 
                 onClick={() => handleDeleteRoom(currentRoom.id, currentRoom.name)}
-                className="flex items-center gap-2 px-5 py-2.5 bg-white border border-rose-200 hover:border-rose-300 text-rose-600 hover:bg-rose-50 font-semibold text-sm rounded-xl transition-all shadow-sm"
+                className="flex items-center gap-1.5 px-3 md:px-5 py-2 md:py-2.5 bg-white border border-rose-200 hover:border-rose-300 text-rose-600 hover:bg-rose-50 font-semibold text-xs md:text-sm rounded-xl transition-all shadow-sm shrink-0"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-3.5 w-3.5" />
                 Xóa phòng
               </button>
               <button 
                 onClick={() => setSelectedRoomId(null)}
-                className="flex items-center gap-2 px-5 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white font-semibold text-sm rounded-xl transition-all shadow-md shadow-[#1D3557]/10"
+                className="flex items-center gap-1.5 px-3 md:px-5 py-2 md:py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white font-semibold text-xs md:text-sm rounded-xl transition-all shadow-md shadow-[#1D3557]/10 shrink-0"
               >
                 Quay lại danh sách
               </button>
@@ -492,30 +540,37 @@ export const RoomsView: React.FC = () => {
                   <Loader2 className="h-6 w-6 animate-spin mx-auto text-[#1D3557]" />
                 </div>
               ) : activeRoomInvoices.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full">
+                <div 
+                  ref={paymentTableRef}
+                  onMouseDown={handlePaymentMouseDown}
+                  onMouseLeave={handlePaymentMouseLeaveOrUp}
+                  onMouseUp={handlePaymentMouseLeaveOrUp}
+                  onMouseMove={handlePaymentMouseMove}
+                  className="overflow-x-auto w-full -mx-4 px-4 sm:mx-0 sm:px-0 cursor-grab active:cursor-grabbing select-none"
+                >
+                  <table className="w-full min-w-[500px]">
                     <thead>
                       <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        <th className="pb-3">Kỳ thanh toán</th>
-                        <th className="pb-3">Chỉ số điện nước</th>
-                        <th className="pb-3">Tổng tiền</th>
-                        <th className="pb-3 text-right">Trạng thái</th>
+                        <th className="pb-3 whitespace-nowrap">Kỳ thanh toán</th>
+                        <th className="pb-3 whitespace-nowrap">Chỉ số điện nước</th>
+                        <th className="pb-3 whitespace-nowrap">Tổng tiền</th>
+                        <th className="pb-3 text-right whitespace-nowrap">Trạng thái</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {activeRoomInvoices.map((inv) => (
                         <tr key={inv.id}>
-                          <td className="py-4 font-semibold text-slate-800">
+                          <td className="py-4 font-semibold text-slate-800 whitespace-nowrap">
                             Tháng {inv.billing_month}
                           </td>
-                          <td className="py-4 text-xs text-slate-500 font-medium">
+                          <td className="py-4 text-xs text-slate-500 font-medium whitespace-nowrap">
                             ⚡ {inv.electricity_curr - inv.electricity_prev} kWh | 💧 {inv.water_curr - inv.water_prev} m³
                           </td>
-                          <td className="py-4 font-bold text-[#1D3557] font-mono">
+                          <td className="py-4 font-bold text-[#1D3557] font-mono whitespace-nowrap">
                             {Number(inv.total_amount).toLocaleString('vi-VN')}đ
                           </td>
-                          <td className="py-4 text-right">
-                            <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                          <td className="py-4 text-right whitespace-nowrap">
+                            <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 whitespace-nowrap ${
                               inv.status === 'paid'
                                 ? 'bg-emerald-50 text-emerald-600'
                                 : 'bg-rose-50 text-rose-500'
@@ -538,114 +593,107 @@ export const RoomsView: React.FC = () => {
             {/* Maintenance Logs */}
             <div className="p-6 bg-white border border-slate-200/80 rounded-2xl shadow-sm flex flex-col justify-between">
               <div>
-                <h3 className="font-bold text-lg text-slate-900 mb-6">Lịch sử bảo trì</h3>
-                <div className="space-y-6">
-                  {/* Log item 1 */}
-                  <div className="flex gap-3 relative">
-                    <div className="absolute left-[13px] top-7 bottom-[-24px] w-[1px] bg-slate-200"></div>
-                    <div className="w-7 h-7 bg-sky-50 rounded-full border border-sky-200 flex items-center justify-center text-[#4EA8DE] z-10">
-                      <Wrench className="h-3.5 w-3.5" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-sm text-slate-800">Vệ sinh lưới lọc điều hòa phòng {currentRoom.name}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">Bảo trì định kỳ bởi đội dịch vụ.</p>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">15/06/2026</p>
-                    </div>
+                <h3 className="font-bold text-lg text-slate-900 mb-6">Chi phí phát sinh</h3>
+                {loadingRoomDetails ? (
+                  <div className="text-center py-6 text-slate-400 text-xs italic">Đang tải...</div>
+                ) : roomExpenses.length > 0 ? (
+                  <div className="space-y-6">
+                    {roomExpenses.map((exp, idx) => {
+                      const isLast = idx === roomExpenses.length - 1
+                      return (
+                        <div key={exp.id} className="flex gap-3 relative">
+                          {!isLast && <div className="absolute left-[13px] top-7 bottom-[-24px] w-[1px] bg-slate-200"></div>}
+                          <div className={`w-7 h-7 rounded-full border flex items-center justify-center z-10 ${
+                            exp.type === 'recurring'
+                              ? 'bg-sky-50 border-sky-200 text-[#4EA8DE]'
+                              : 'bg-amber-50 border-amber-200 text-amber-600'
+                          }`}>
+                            <Wrench className="h-3.5 w-3.5" />
+                          </div>
+                          <div className="flex-1">
+                            <p className="font-semibold text-sm text-slate-800">{exp.description}</p>
+                            <p className="text-xs text-slate-400 mt-0.5">
+                              {exp.type === 'recurring' ? 'Chi phí định kỳ' : 'Chi phí một lần'} — <span className="font-semibold text-slate-700 font-mono">{Number(exp.amount).toLocaleString('vi-VN')}đ</span>
+                            </p>
+                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">{new Date(exp.expense_date).toLocaleDateString('vi-VN')}</p>
+                          </div>
+                        </div>
+                      )
+                    })}
                   </div>
-                  {/* Log item 2 */}
-                  <div className="flex gap-3 relative">
-                    <div className="absolute left-[13px] top-7 bottom-[-24px] w-[1px] bg-slate-200"></div>
-                    <div className="w-7 h-7 bg-amber-50 rounded-full border border-amber-200 flex items-center justify-center text-amber-600 z-10">
-                      <Wrench className="h-3.5 w-3.5" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-sm text-slate-800">Thay thế vòi xịt toilet phòng {currentRoom.name}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">Khách báo rò rỉ nước nhẹ.</p>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">02/06/2026</p>
-                    </div>
+                ) : (
+                  <div className="text-center py-6 text-slate-400 text-xs italic bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                    Chưa có chi phí phát sinh cho phòng này.
                   </div>
-                  {/* Log item 3 */}
-                  <div className="flex gap-3">
-                    <div className="w-7 h-7 bg-emerald-50 rounded-full border border-emerald-200 flex items-center justify-center text-emerald-600 z-10">
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-sm text-slate-800">Tổng dọn dẹp bàn giao phòng {currentRoom.name}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">Chuẩn bị bàn giao phòng cho khách mới.</p>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">28/05/2026</p>
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
-              <button className="w-full mt-6 py-2.5 bg-[#F3F4FD] hover:bg-[#E1E2EC] transition-colors border border-[#E1E2EC] text-[#49454F] font-bold text-xs rounded-full flex items-center justify-center gap-2">
-                Yêu cầu bảo trì mới
-              </button>
             </div>
           </section>
         </div>
       ) : (
         // ================= MAIN ROOMS LIST VIEW =================
-        <div className="space-y-8 animate-fadeIn">
+        <div className="space-y-4 md:space-y-8 animate-fadeIn">
           {/* View Header */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
             <div>
-              <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Phòng</h2>
-              <p className="text-[#49454F] text-sm mt-1">Danh sách chi tiết phòng trọ, trạng thái sử dụng và quản lý tiện ích</p>
+              <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Phòng</h2>
+              <p className="text-xs md:text-sm text-[#49454F] mt-0.5">Danh sách chi tiết phòng trọ, trạng thái sử dụng và quản lý tiện ích</p>
             </div>
             <button
               onClick={handleOpenCreateModal}
-              className="flex items-center gap-2 px-5 py-3 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-full text-sm font-semibold transition-all duration-200 shadow-md shadow-[#1D3557]/10"
+              className="flex items-center justify-center gap-1.5 px-3 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold transition-all duration-200 shadow-sm shrink-0 whitespace-nowrap"
             >
-              <Plus className="h-5 w-5" />
-              Thêm phòng mới
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">Thêm phòng mới</span>
+              <span className="inline sm:hidden">Thêm</span>
             </button>
           </div>
 
           {/* Room Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-white p-5 rounded-[28px] border border-[#E1E2EC] shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center justify-between">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6">
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-[#E1E2EC] shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Tổng số phòng</p>
-                <h3 className="text-2xl font-extrabold text-[#1D3557]">{totalRoomsCount.toString().padStart(2, '0')}</h3>
-                <p className="text-[10px] text-[#49454F] mt-1 font-semibold">Tất cả các khu trọ</p>
+                <p className="text-[9px] md:text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Tổng số phòng</p>
+                <h3 className="text-xl md:text-2xl font-extrabold text-[#1D3557]">{totalRoomsCount.toString().padStart(2, '0')}</h3>
+                <p className="text-[8px] md:text-[10px] text-[#49454F] mt-0.5 font-semibold">Tất cả các khu</p>
               </div>
-              <div className="w-11 h-11 bg-[#F3F4FD] rounded-[16px] flex items-center justify-center text-[#1D3557] border border-[#E1E2EC]/50 shadow-sm">
-                <Building className="h-5 w-5" />
+              <div className="w-9 h-9 md:w-11 md:h-11 bg-[#F3F4FD] rounded-xl flex items-center justify-center text-[#1D3557] border border-[#E1E2EC]/50 shrink-0">
+                <Building className="h-4 w-4 md:h-5 md:w-5" />
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-[28px] border border-[#E1E2EC] shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center justify-between">
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-[#E1E2EC] shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Phòng trống</p>
-                <h3 className="text-2xl font-extrabold text-[#4EA8DE]">{emptyRoomsCount.toString().padStart(2, '0')}</h3>
-                <p className="text-[10px] text-[#4EA8DE] mt-1 font-semibold">Sẵn sàng đón khách</p>
+                <p className="text-[9px] md:text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Phòng trống</p>
+                <h3 className="text-xl md:text-2xl font-extrabold text-[#4EA8DE]">{emptyRoomsCount.toString().padStart(2, '0')}</h3>
+                <p className="text-[8px] md:text-[10px] text-[#4EA8DE] mt-0.5 font-semibold">Sẵn sàng đón khách</p>
               </div>
-              <div className="w-11 h-11 bg-sky-50 rounded-[16px] flex items-center justify-center text-[#4EA8DE] border border-sky-100/50 shadow-sm">
-                <Bed className="h-5 w-5" />
+              <div className="w-9 h-9 md:w-11 md:h-11 bg-sky-50 rounded-xl flex items-center justify-center text-[#4EA8DE] border border-sky-100/50 shrink-0">
+                <Bed className="h-4 w-4 md:h-5 md:w-5" />
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-[28px] border border-[#E1E2EC] shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center justify-between">
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-[#E1E2EC] shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Đang thuê</p>
-                <h3 className="text-2xl font-extrabold text-emerald-600">{occupiedRoomsCount.toString().padStart(2, '0')}</h3>
-                <p className="text-[10px] text-emerald-500 mt-1 font-semibold">
+                <p className="text-[9px] md:text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Đang thuê</p>
+                <h3 className="text-xl md:text-2xl font-extrabold text-emerald-600">{occupiedRoomsCount.toString().padStart(2, '0')}</h3>
+                <p className="text-[8px] md:text-[10px] text-emerald-500 mt-0.5 font-semibold">
                   Tỷ lệ {totalRoomsCount > 0 ? Math.round((occupiedRoomsCount / totalRoomsCount) * 100) : 0}% lấp đầy
                 </p>
               </div>
-              <div className="w-11 h-11 bg-emerald-50 rounded-[16px] flex items-center justify-center text-emerald-600 border border-emerald-100/50 shadow-sm">
-                <User className="h-5 w-5" />
+              <div className="w-9 h-9 md:w-11 md:h-11 bg-emerald-50 rounded-xl flex items-center justify-center text-emerald-600 border border-emerald-100/50 shrink-0">
+                <User className="h-4 w-4 md:h-5 md:w-5" />
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-[28px] border border-[#E1E2EC] shadow-[0_4px_12px_rgba(0,0,0,0.02)] flex items-center justify-between">
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-[#E1E2EC] shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Sửa chữa / Bảo trì</p>
-                <h3 className="text-2xl font-extrabold text-amber-500">{maintenanceRoomsCount.toString().padStart(2, '0')}</h3>
-                <p className="text-[10px] text-amber-500 mt-1 font-semibold">Tạm ngưng hoạt động</p>
+                <p className="text-[9px] md:text-[10px] font-bold text-[#49454F] uppercase tracking-wider mb-1">Bảo trì</p>
+                <h3 className="text-xl md:text-2xl font-extrabold text-amber-500">{maintenanceRoomsCount.toString().padStart(2, '0')}</h3>
+                <p className="text-[8px] md:text-[10px] text-amber-500 mt-0.5 font-semibold">Tạm ngưng hoạt động</p>
               </div>
-              <div className="w-11 h-11 bg-amber-50 rounded-[16px] flex items-center justify-center text-amber-500 border border-amber-100/50 shadow-sm">
-                <Wrench className="h-5 w-5" />
+              <div className="w-9 h-9 md:w-11 md:h-11 bg-amber-50 rounded-xl flex items-center justify-center text-amber-500 border border-amber-100/50 shrink-0">
+                <Wrench className="h-4 w-4 md:h-5 md:w-5" />
               </div>
             </div>
           </div>
@@ -801,6 +849,7 @@ export const RoomsView: React.FC = () => {
         onClose={() => setIsModalOpen(false)}
         onSuccess={async () => {
           await loadRoomsData()
+          window.dispatchEvent(new Event('refresh-active-view'))
           setConfirmModal({
             isOpen: true,
             title: modalMode === 'create' ? 'Thêm thành công' : 'Cập nhật thành công',

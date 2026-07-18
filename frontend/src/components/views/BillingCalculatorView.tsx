@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { CheckCircle2, AlertCircle, Calculator } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
+import { proxyQuery } from '../../lib/proxyClient'
 
 interface Room {
   id: string
@@ -67,6 +68,8 @@ export const BillingCalculatorView: React.FC<Props> = ({ preselectedTenantId, on
       }
     }
     loadZones()
+    window.addEventListener('refresh-active-view', loadZones)
+    return () => window.removeEventListener('refresh-active-view', loadZones)
   }, [])
 
   // Fetch all active services on mount
@@ -102,6 +105,8 @@ export const BillingCalculatorView: React.FC<Props> = ({ preselectedTenantId, on
       }
     }
     loadServices()
+    window.addEventListener('refresh-active-view', loadServices)
+    return () => window.removeEventListener('refresh-active-view', loadServices)
   }, [])
 
   // Fetch active contracts
@@ -138,6 +143,8 @@ export const BillingCalculatorView: React.FC<Props> = ({ preselectedTenantId, on
       }
     }
     loadOccupiedRooms()
+    window.addEventListener('refresh-active-view', loadOccupiedRooms)
+    return () => window.removeEventListener('refresh-active-view', loadOccupiedRooms)
   }, [])
 
   // Filter contracts based on selected zone
@@ -269,10 +276,30 @@ export const BillingCalculatorView: React.FC<Props> = ({ preselectedTenantId, on
 
       if (error) throw error
 
+      // Tạo thông báo cho người thuê (dùng proxy API thay vì service key)
+      try {
+        const sessionData = localStorage.getItem('ql_nhatro_session')
+        const ownerId = sessionData ? (JSON.parse(sessionData).user?.id || null) : null
+        console.log('[notifications] ownerId=%s', ownerId)
+        if (ownerId) {
+          const result = await proxyQuery('notifications').insert({
+            id: crypto.randomUUID(),
+            owner_id: ownerId,
+            title: `Hóa đơn tháng ${billingMonth}`,
+            message: `Phòng ${selectedContract.rooms.name} - Số tiền: ${totalAmount.toLocaleString()}đ`,
+            type: 'payment',
+          })
+          console.log('[notifications] insert result:', result)
+        }
+      } catch (notifErr) {
+        console.warn('Không thể tạo thông báo hóa đơn:', notifErr)
+      }
+
       setMessage({
         type: 'success',
         text: `Hóa đơn Phòng ${selectedContract.rooms.name} tháng ${billingMonth} đã được tạo và lưu thành công!`
       })
+      window.dispatchEvent(new Event('refresh-active-view'))
     } catch (err: any) {
       setMessage({
         type: 'error',

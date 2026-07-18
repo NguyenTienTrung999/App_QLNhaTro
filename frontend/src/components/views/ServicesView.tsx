@@ -31,8 +31,27 @@ export const ServicesView: React.FC = () => {
   const [formError, setFormError] = useState('')
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
+  // Custom Confirmation Dialog State
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean
+    title: string
+    message: string
+    showCancel?: boolean
+    type?: 'success' | 'error' | 'warning' | 'danger'
+    onConfirm: () => void
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    showCancel: true,
+    type: 'warning',
+    onConfirm: () => {}
+  })
+
   useEffect(() => {
     loadServices()
+    window.addEventListener('refresh-active-view', loadServices)
+    return () => window.removeEventListener('refresh-active-view', loadServices)
   }, [])
 
   async function loadServices() {
@@ -113,6 +132,7 @@ export const ServicesView: React.FC = () => {
 
       setIsModalOpen(false)
       await loadServices()
+      window.dispatchEvent(new Event('refresh-active-view'))
     } catch (err: any) {
       setFormError(err.message || 'Lỗi khi lưu dịch vụ')
     } finally {
@@ -130,6 +150,7 @@ export const ServicesView: React.FC = () => {
 
       if (error) throw error
       await loadServices()
+      window.dispatchEvent(new Event('refresh-active-view'))
     } catch (err) {
       console.error('Error toggling service status:', err)
     }
@@ -148,24 +169,39 @@ export const ServicesView: React.FC = () => {
   }
 
   const handleDeleteService = async (serviceId: string, name: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa dịch vụ "${name}" không?`)) return
+    setConfirmModal({
+      isOpen: true,
+      title: 'Xác nhận xóa',
+      message: `Bạn có chắc chắn muốn xóa dịch vụ "${name}" không?`,
+      showCancel: true,
+      type: 'danger',
+      onConfirm: async () => {
+        try {
+          const { error } = await supabase
+            .from('services')
+            .delete()
+            .eq('id', serviceId)
 
-    try {
-      const { error } = await supabase
-        .from('services')
-        .delete()
-        .eq('id', serviceId)
-
-      if (error) throw error
-      await loadServices()
-      setMessage({
-        type: 'success',
-        text: `Đã xóa dịch vụ "${name}" thành công!`
-      })
-    } catch (err: any) {
-      console.error('Error deleting service:', err)
-      alert('Không thể xóa dịch vụ này')
-    }
+          if (error) throw error
+          await loadServices()
+          window.dispatchEvent(new Event('refresh-active-view'))
+          setMessage({
+            type: 'success',
+            text: `Đã xóa dịch vụ "${name}" thành công!`
+          })
+        } catch (err: any) {
+          console.error('Error deleting service:', err)
+          setConfirmModal({
+            isOpen: true,
+            title: 'Lỗi',
+            message: 'Không thể xóa dịch vụ này. Có thể dịch vụ đang được sử dụng trong các hợp đồng hoặc hóa đơn hoạt động.',
+            showCancel: false,
+            type: 'error',
+            onConfirm: () => {}
+          })
+        }
+      }
+    })
   }
 
   // Get matching Lucide icon helper
@@ -188,29 +224,26 @@ export const ServicesView: React.FC = () => {
   const inactiveCount = totalCount - activeCount
 
   return (
-    <div className="space-y-8 animate-fadeIn">
+    <div className="space-y-6 md:space-y-8 animate-fadeIn">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
         <div>
-          <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Dịch vụ</h2>
-          <p className="text-slate-500 mt-1">Cấu hình đơn giá điện, nước, wifi và các loại phí sinh hoạt khu trọ</p>
+          <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Dịch vụ</h2>
+          <p className="text-xs md:text-sm text-slate-500 mt-0.5">Cấu hình đơn giá điện, nước, wifi và các loại phí sinh hoạt khu trọ</p>
         </div>
         <button
           onClick={handleOpenCreateModal}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-sm font-semibold transition-all duration-200 shadow-md shadow-[#1D3557]/10"
+          className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs md:text-sm font-bold transition-all duration-200 w-full md:w-auto"
         >
-          <Plus className="h-4 w-4" />
-          Thêm dịch vụ mới
+          <Plus className="h-4 w-4 shrink-0" />
+          <span className="md:hidden">Thêm dịch vụ</span>
+          <span className="hidden md:inline">Thêm dịch vụ mới</span>
         </button>
       </div>
 
       {message && (
         <div
-          className={`p-4 rounded-xl flex items-center gap-3 border text-sm animate-fadeIn ${
-            message.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200/80 text-emerald-800'
-              : 'bg-rose-50 border-rose-200/80 text-rose-800'
-          }`}
+          className="p-4 rounded-xl flex items-center gap-3 border text-sm animate-fadeIn bg-emerald-50 border-emerald-200/80 text-emerald-800"
         >
           {message.type === 'success' ? (
             <CheckCircle2 className="h-5 w-5 text-emerald-600 flex-shrink-0" />
@@ -225,32 +258,32 @@ export const ServicesView: React.FC = () => {
       )}
 
       {/* Stats Summary Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-6">
+        <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Tổng dịch vụ cấu hình</span>
-            <span className="text-2xl font-black text-slate-800 mt-1 block">{totalCount}</span>
+            <span className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Tổng dịch vụ</span>
+            <span className="text-lg md:text-2xl font-black text-slate-800 mt-1 block">{totalCount}</span>
           </div>
-          <div className="p-3 bg-slate-50 rounded-xl text-slate-500">
-            <Wrench className="h-6 w-6" />
+          <div className="p-2 md:p-3 bg-slate-50 rounded-xl text-slate-500 shrink-0">
+            <Wrench className="h-5 w-5 md:h-6 md:w-6" />
           </div>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+        <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-bold text-[#4EA8DE] uppercase tracking-widest block">Đang kích hoạt</span>
-            <span className="text-2xl font-black text-[#4EA8DE] mt-1 block">{activeCount}</span>
+            <span className="text-[9px] md:text-[10px] font-bold text-[#4EA8DE] uppercase tracking-widest block">Đang kích hoạt</span>
+            <span className="text-lg md:text-2xl font-black text-[#4EA8DE] mt-1 block">{activeCount}</span>
           </div>
-          <div className="p-3 bg-sky-50 rounded-xl text-[#4EA8DE]">
-            <CheckCircle2 className="h-6 w-6" />
+          <div className="p-2 md:p-3 bg-sky-50 rounded-xl text-[#4EA8DE] shrink-0">
+            <CheckCircle2 className="h-5 w-5 md:h-6 md:w-6" />
           </div>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+        <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between col-span-2 md:col-span-1">
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Tạm ngưng / Tắt</span>
-            <span className="text-2xl font-black text-slate-500 mt-1 block">{inactiveCount}</span>
+            <span className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Tạm ngưng / Tắt</span>
+            <span className="text-lg md:text-2xl font-black text-slate-500 mt-1 block">{inactiveCount}</span>
           </div>
-          <div className="p-3 bg-slate-100 rounded-xl text-slate-400">
-            <X className="h-6 w-6" />
+          <div className="p-2 md:p-3 bg-slate-100 rounded-xl text-slate-400 shrink-0">
+            <X className="h-5 w-5 md:h-6 md:w-6" />
           </div>
         </div>
       </div>
@@ -454,6 +487,57 @@ export const ServicesView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {confirmModal.isOpen && (
+        <div className="fixed inset-0 bg-[#1C1B1F]/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[28px] max-w-md w-full p-6 border border-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              {confirmModal.type === 'success' ? (
+                <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-2xl">
+                  <CheckCircle2 className="h-6 w-6" />
+                </div>
+              ) : confirmModal.type === 'error' ? (
+                <div className="p-2.5 bg-rose-50 text-rose-600 rounded-2xl">
+                  <X className="h-6 w-6" />
+                </div>
+              ) : (
+                <div className="p-2.5 bg-amber-50 text-amber-600 rounded-2xl">
+                  <AlertCircle className="h-6 w-6 text-amber-500" />
+                </div>
+              )}
+              <h3 className="font-extrabold text-lg text-[#1C1B1F]">{confirmModal.title}</h3>
+            </div>
+            <p className="text-sm text-[#49454F] font-medium leading-relaxed whitespace-pre-line">{confirmModal.message}</p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              {confirmModal.showCancel !== false && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal({ ...confirmModal, isOpen: false })}
+                  className="px-5 py-2.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-xs font-semibold"
+                >
+                  Hủy bỏ
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmModal({ ...confirmModal, isOpen: false })
+                  confirmModal.onConfirm()
+                }}
+                className={`px-5 py-2.5 rounded-xl text-xs font-bold shadow-sm ${
+                  confirmModal.type === 'success'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : confirmModal.type === 'error' || confirmModal.type === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-[#1D3557] hover:bg-[#1D3557]/90 text-white'
+                }`}
+              >
+                {confirmModal.showCancel === false ? 'Đã hiểu' : 'Xác nhận'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,103 +1,173 @@
-# 🏠 Hướng dẫn Cài đặt & Khởi chạy Ứng dụng Quản lý Nhà Trọ
+# Ứng Dụng Quản Lý Nhà Trọ
 
-Dự án này là ứng dụng Quản lý Nhà Trọ với giao diện Frontend viết bằng **React/Vite (TypeScript + TailwindCSS)** và Backend được xây dựng bằng **Python (PyWebview)** kết nối cơ sở dữ liệu **MySQL**.
+Ứng dụng quản lý nhà trọ đa nền tảng (Windows + Android) với khả năng quản lý phòng trọ, hợp đồng, hóa đơn, chi phí, và thông báo cho người thuê.
 
----
+## Tải Ứng Dụng
 
-## 📋 Yêu cầu hệ thống
+| Nền tảng | Tải về |
+|----------|--------|
+| 🪟 Windows (EXE) | [Tải xuống](https://github.com/NguyenTienTrung999/App_QLNhaTro/releases/latest) |
+| 📱 Android (APK) | [Tải xuống](https://github.com/NguyenTienTrung999/App_QLNhaTro/releases/latest) |
 
-Trước khi bắt đầu, hãy đảm bảo máy tính của bạn đã cài đặt các công cụ sau:
-1. **Node.js** (Phiên bản khuyến nghị: >= 18.0)
-2. **Python** (Phiên bản khuyến nghị: >= 3.10)
-3. **MySQL Server** (Có thể sử dụng XAMPP, Laragon hoặc MySQL Community Server)
+### Yêu Cầu
 
----
+- **Windows**: Windows 10/11, không cần cài đặt gì thêm.
+- **Android**: Android 8.0 (API 26) trở lên.
 
-## 🛠️ Các bước cài đặt chi tiết
+## Tính Năng Chính
 
-### Bước 1: Cài đặt Frontend (Giao diện)
+- 🏠 **Quản lý khu vực & phòng**: Thêm, sửa, xoá khu vực và phòng trọ.
+- 👥 **Quản lý người thuê**: Lưu thông tin CCCD, số điện thoại, hợp đồng.
+- 📄 **Hợp đồng**: Tạo và quản lý hợp đồng thuê phòng.
+- 💰 **Hóa đơn**: Tự động tính tiền phòng, điện, nước, dịch vụ.
+- 📊 **Dashboard**: Xem thống kê tổng quan.
+- 📢 **Thông báo**: Gửi thông báo đến người thuê qua ứng dụng.
+- 🔐 **Đăng nhập người thuê**: Người thuê có thể xem hóa đơn và thông tin phòng của mình (dùng CCCD hoặc số điện thoại).
 
-1. Mở terminal và chuyển đến thư mục `frontend`:
-   ```bash
-   cd frontend
-   ```
-2. Cài đặt các gói thư viện Node.js cần thiết:
-   ```bash
-   npm install
-   ```
+## Cấu Trúc Dự Án
 
----
+```
+App_QLNhaTro/
+├── frontend/                    # Ứng dụng React + Capacitor (web/mobile/desktop)
+│   ├── src/
+│   │   ├── components/         # Components React
+│   │   └── lib/                # Utils, Supabase client, proxy
+│   ├── android/                # Android project (Capacitor)
+│   └── package.json
+├── central-backend/            # Backend proxy server (Node.js + Express)
+│   └── src/
+│       ├── routes/             # API routes (auth, proxy, admin)
+│       └── services/           # Service layer
+├── backend/                    # Python backend (legacy, MySQL)
+└── dist/                       # Build output (EXE)
+```
 
-### Bước 2: Cài đặt Backend & Cơ sở dữ liệu MySQL
+## Cách 1: Sử Dụng Ứng Dụng (Không Cần Cài Đặt)
 
-1. Chuyển đến thư mục `backend`:
-   ```bash
-   cd ../backend
-   ```
-2. Khởi tạo môi trường ảo Python (`venv`):
-   ```bash
-   python -m venv venv
-   ```
-3. Kích hoạt môi trường ảo:
-   - **Trên Windows**:
-     ```bash
-     venv\Scripts\activate
-     ```
-   - **Trên macOS / Linux**:
-     ```bash
-     source venv/bin/activate
-     ```
-4. Cài đặt các thư viện Python phụ thuộc:
-   ```bash
-   pip install pywebview pymysql reportlab openpyxl python-dotenv
-   ```
+1. Tải EXE hoặc APK từ [Releases](https://github.com/NguyenTienTrung999/App_QLNhaTro/releases/latest).
+2. Mở ứng dụng → Đăng nhập bằng tài khoản admin hoặc CCCD người thuê.
+3. Dùng thử với dữ liệu mẫu hoặc kết nối Supabase của riêng bạn.
 
-5. **Cấu hình Cơ sở dữ liệu MySQL**:
-   - Tạo một file `.env` nằm bên trong thư mục `backend/` với nội dung cấu hình kết nối MySQL của bạn:
-     ```env
-     MYSQL_HOST=localhost
-     MYSQL_PORT=3306
-     MYSQL_USER=root
-     MYSQL_PASSWORD=mật_khẩu_mysql_của_bạn
-     MYSQL_DB=ql_nhatro
-     ```
-   - Khởi động MySQL Server của bạn (ví dụ bật Apache & MySQL trên XAMPP).
-   - Chạy tập lệnh để tự động tạo cơ sở dữ liệu, các bảng và nạp dữ liệu mẫu:
-     ```bash
-     python init_mysql.py
-     ```
+> **Lưu ý**: Ứng dụng mặc định kết nối đến server proxy của chúng tôi. Nếu muốn tự host, xem hướng dẫn bên dưới.
 
----
+## Cách 2: Tự Host (Supabase + Central Backend)
 
-## 🚀 Hướng dẫn khởi chạy ứng dụng
+### 1. Tạo Supabase Project
 
-Ứng dụng có thể được chạy nhanh chóng bằng cách sử dụng file chạy gộp `run.py` ở thư mục gốc.
+1. Đăng ký tại [supabase.com](https://supabase.com) và tạo project mới.
+2. Vào **SQL Editor**, chạy file schema: `backend/supabase_schema_final.sql` (tạo bảng, RLS policies).
+3. Vào **Authentication → Settings**, bật **Allow anonymous sign-ins** nếu cần.
+4. Lấy **Project URL** và **anon key** từ **Project Settings → API**.
 
-1. Đảm bảo bạn đang ở **thư mục gốc** của dự án.
-2. Chạy lệnh:
-   ```bash
-   python run.py
-   ```
-   *Lệnh này sẽ tự động khởi chạy Vite server cho frontend ở cổng `5173`, sau đó mở cửa sổ ứng dụng desktop PyWebview kết nối với Backend.*
+### 2. Cấu Hình Frontend
 
----
+Tạo file `frontend/.env`:
 
-## 💡 Phương pháp chạy thủ công (Nếu chạy gộp lỗi)
+```env
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key
+VITE_DB_MODE=supabase
+```
 
-Nếu gặp sự cố với file chạy gộp, bạn có thể chạy song song 2 dịch vụ bằng 2 cửa sổ terminal riêng biệt:
+### 3. Deploy Central Backend (Tùy Chọn)
 
-1. **Khởi chạy Frontend** (Terminal 1):
-   ```bash
-   cd frontend
-   ```
-   ```bash
-   npm run dev
-   ```
-2. **Khởi chạy Backend** (Terminal 2):
-   ```bash
-   cd backend
-   ```
-   *Kích hoạt môi trường ảo (`venv\Scripts\activate` hoặc `source venv/bin/activate`)*
-   ```bash
-   python main.py
-   ```
+Central backend là proxy server chứa **service key** ở server-side, dùng cho:
+- Tenant login bằng CCCD (tạo real Supabase Auth account).
+- Các thao tác admin cần bypass RLS.
+
+#### Deploy lên Railway (Miễn Phí)
+
+```bash
+npm install -g @railway/cli
+cd central-backend
+railway login
+railway up
+```
+
+Set environment variables trên Railway dashboard:
+
+| Variable | Mô tả |
+|----------|-------|
+| `SHARED_SUPABASE_URL` | Supabase Project URL |
+| `SHARED_SUPABASE_ANON_KEY` | Supabase anon key |
+| `SHARED_SUPABASE_SERVICE_KEY` | Supabase service role key (lấy từ Supabase Dashboard → Settings → API) |
+| `JWT_SECRET` | Chuỗi bí mật để ký JWT |
+
+#### Chạy Local
+
+Tạo file `central-backend/.env`:
+
+```env
+SHARED_SUPABASE_URL=https://your-project.supabase.co
+SHARED_SUPABASE_ANON_KEY=your-anon-key
+SHARED_SUPABASE_SERVICE_KEY=your-service-role-key
+JWT_SECRET=your-jwt-secret
+PORT=3001
+```
+
+```bash
+cd central-backend
+npm install
+npm start
+```
+
+Sau đó cập nhật `frontend/src/lib/supabaseClient.ts` → `getApiBaseUrl()` trỏ về URL của bạn.
+
+## Cách 3: Chạy Development
+
+### Yêu Cầu
+
+- Node.js 18+
+- npm 9+
+- Python 3.9+ (cho backend legacy MySQL)
+- Android Studio (cho build APK)
+
+### Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Mở trình duyệt tại `http://localhost:5173`.
+
+### Build APK
+
+```bash
+cd frontend
+npm run build
+npx cap copy android
+cd android
+./gradlew assembleRelease
+```
+
+APK sẽ ở `frontend/android/app/build/outputs/apk/release/app-release.apk`.
+
+### Build EXE (Windows)
+
+```bash
+# Frontend build trước
+cd frontend && npm run build && cd ..
+
+# Build EXE
+python build_exe.py
+```
+
+EXE sẽ ở `dist/AppQLNhaTro.exe`.
+
+## Công Nghệ
+
+| Layer | Công nghệ |
+|-------|-----------|
+| Frontend | React 19, TypeScript, Vite |
+| Mobile | Capacitor (Android) |
+| Desktop | pywebview (Python + Chromium) |
+| Backend | Node.js, Express (central-backend) |
+| Database | Supabase (PostgreSQL), MySQL (legacy) |
+| Auth | Supabase Auth + Proxy API |
+| Hosting | Railway (central-backend) |
+
+## License
+
+MIT

@@ -79,7 +79,9 @@ export const AuthView: React.FC = () => {
         {/* Auth Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Email hoặc Số CCCD</label>
+            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {isLogin ? 'Email hoặc Số CCCD' : 'Địa chỉ Email'}
+            </label>
             <div className="relative">
               <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
@@ -87,7 +89,7 @@ export const AuthView: React.FC = () => {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email hoặc số CCCD của bạn"
+                placeholder={isLogin ? "Email hoặc số CCCD của bạn" : "Email hoặc số CCCD"}
                 className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] transition-all bg-slate-50/50 text-slate-800"
               />
             </div>

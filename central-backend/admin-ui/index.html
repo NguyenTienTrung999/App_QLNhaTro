@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NHÀ TRỌ — Admin Center</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; color: #1e293b; }
+  .login-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #1D3557, #2B4A6F); }
+  .login-box { background: white; padding: 2.5rem; border-radius: 1.5rem; width: 100%; max-width: 400px; box-shadow: 0 25px 50px rgba(0,0,0,0.2); }
+  .login-box h1 { font-size: 1.5rem; color: #1D3557; margin-bottom: .25rem; }
+  .login-box p { color: #94a3b8; font-size: .875rem; margin-bottom: 1.5rem; }
+  .login-box input { width: 100%; padding: .75rem 1rem; border: 1px solid #e2e8f0; border-radius: .75rem; font-size: .875rem; margin-bottom: 1rem; outline: none; transition: .2s; }
+  .login-box input:focus { border-color: #1D3557; box-shadow: 0 0 0 3px rgba(29,53,87,0.1); }
+  .login-box button { width: 100%; padding: .75rem; background: #1D3557; color: white; border: none; border-radius: .75rem; font-size: .875rem; font-weight: 600; cursor: pointer; transition: .2s; }
+  .login-box button:hover { background: #152b45; }
+  .login-box .error { color: #dc2626; font-size: .8rem; margin-bottom: 1rem; }
+
+  .app { display: none; }
+  .app.active { display: block; }
+  header { background: #1D3557; color: white; padding: 1rem 2rem; display: flex; align-items: center; justify-content: space-between; }
+  header h1 { font-size: 1.25rem; }
+  header button { background: rgba(255,255,255,0.1); color: white; border: 1px solid rgba(255,255,255,0.2); padding: .5rem 1rem; border-radius: .5rem; cursor: pointer; font-size: .8rem; }
+  header button:hover { background: rgba(255,255,255,0.2); }
+  .container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+  .stat-card { background: white; padding: 1.5rem; border-radius: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+  .stat-card .label { font-size: .75rem; color: #94a3b8; text-transform: uppercase; font-weight: 600; letter-spacing: .05em; }
+  .stat-card .value { font-size: 2rem; font-weight: 700; color: #1D3557; margin-top: .25rem; }
+  .card { background: white; border-radius: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.05); margin-bottom: 1.5rem; overflow: hidden; }
+  .card-header { padding: 1.25rem 1.5rem; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; justify-content: space-between; }
+  .card-header h2 { font-size: 1rem; font-weight: 700; }
+  .card-header button { background: #1D3557; color: white; border: none; padding: .5rem 1rem; border-radius: .5rem; font-size: .8rem; font-weight: 600; cursor: pointer; }
+  .card-header button:hover { background: #152b45; }
+  .card-header button.secondary { background: #e2e8f0; color: #475569; }
+  .card-header button.secondary:hover { background: #cbd5e1; }
+  table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+  th { text-align: left; padding: .75rem 1.5rem; color: #94a3b8; font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; background: #f8fafc; }
+  td { padding: .75rem 1.5rem; border-top: 1px solid #f1f5f9; }
+  tr:hover td { background: #f8fafc; }
+  .badge { display: inline-block; padding: .2rem .6rem; border-radius: 999px; font-size: .7rem; font-weight: 600; }
+  .badge.active { background: #dcfce7; color: #166534; }
+  .badge.suspended { background: #fee2e2; color: #991b1b; }
+  .badge.pending { background: #fef9c3; color: #854d0e; }
+  .badge.failed { background: #fecaca; color: #7f1d1d; }
+  .actions button { padding: .3rem .7rem; border-radius: .4rem; border: none; font-size: .75rem; cursor: pointer; margin-right: .3rem; font-weight: 600; }
+  .actions .view { background: #e0f2fe; color: #0369a1; }
+  .actions .suspend { background: #fee2e2; color: #dc2626; }
+  .actions .activate { background: #dcfce7; color: #16a34a; }
+
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 100; }
+  .modal-overlay.active { display: flex; }
+  .modal { background: white; border-radius: 1.5rem; width: 100%; max-width: 500px; padding: 2rem; box-shadow: 0 25px 50px rgba(0,0,0,0.2); max-height: 90vh; overflow-y: auto; }
+  .modal h2 { font-size: 1.25rem; margin-bottom: 1.5rem; }
+  .modal label { display: block; font-size: .8rem; font-weight: 600; color: #475569; margin-bottom: .3rem; }
+  .modal input { width: 100%; padding: .7rem 1rem; border: 1px solid #e2e8f0; border-radius: .7rem; font-size: .875rem; margin-bottom: 1rem; outline: none; }
+  .modal input:focus { border-color: #1D3557; }
+  .modal .btn-row { display: flex; gap: .75rem; margin-top: .5rem; }
+  .modal .btn-row button { flex: 1; padding: .7rem; border-radius: .7rem; font-size: .875rem; font-weight: 600; cursor: pointer; border: none; }
+  .modal .btn-primary { background: #1D3557; color: white; }
+  .modal .btn-primary:hover { background: #152b45; }
+  .modal .btn-cancel { background: #f1f5f9; color: #475569; }
+  .modal .btn-cancel:hover { background: #e2e8f0; }
+  .modal .help-text { font-size: .75rem; color: #94a3b8; margin-top: -.5rem; margin-bottom: 1rem; }
+  .toast { position: fixed; top: 1rem; right: 1rem; padding: 1rem 1.5rem; border-radius: .75rem; color: white; font-size: .875rem; font-weight: 500; z-index: 200; opacity: 0; transition: opacity .3s; }
+  .toast.show { opacity: 1; }
+  .toast.success { background: #16a34a; }
+  .toast.error { background: #dc2626; }
+
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+  .detail-item label { display: block; font-size: .7rem; color: #94a3b8; text-transform: uppercase; font-weight: 600; }
+  .detail-item span { display: block; font-size: .9rem; font-weight: 500; margin-top: .2rem; word-break: break-all; }
+  .detail-item.full { grid-column: 1 / -1; }
+  .loading { text-align: center; padding: 3rem; color: #94a3b8; }
+  .loading .spinner { display: inline-block; width: 2rem; height: 2rem; border: 3px solid #e2e8f0; border-top-color: #1D3557; border-radius: 50%; animation: spin .6s linear infinite; margin-bottom: .5rem; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<div class="login-screen" id="loginScreen">
+  <div class="login-box">
+    <h1>🔐 Admin Center</h1>
+    <p>Quản lý hệ thống Nhà Trọ</p>
+    <div class="error" id="loginError"></div>
+    <input type="password" id="apiKeyInput" placeholder="Nhập ADMIN_API_KEY..." autofocus>
+    <button onclick="login()">Đăng nhập</button>
+  </div>
+</div>
+
+<!-- Main App -->
+<div class="app" id="app">
+  <header>
+    <h1>🏠 NHÀ TRỌ — Admin Center</h1>
+    <button onclick="logout()">Đăng xuất</button>
+  </header>
+  <div class="container">
+
+    <!-- Stats -->
+    <div class="stats" id="stats"></div>
+
+    <!-- Tenants Table -->
+    <div class="card">
+      <div class="card-header">
+        <h2>📋 Danh sách khách hàng</h2>
+        <button onclick="openCreateModal()">+ Tạo tenant mới</button>
+      </div>
+      <div id="tenantTable"><div class="loading"><div class="spinner"></div>Đang tải...</div></div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Create Modal -->
+<div class="modal-overlay" id="createModal">
+  <div class="modal">
+    <h2>➕ Tạo tenant mới</h2>
+    <label>Tên khách hàng</label>
+    <input id="inputName" placeholder="VD: Nhà Trọ An Khang">
+    <label>Email</label>
+    <input id="inputEmail" type="email" placeholder="admin@ankhang.com">
+    <label>Tên workspace (subdomain)</label>
+    <input id="inputSubdomain" placeholder="VD: nhatroankhang (chữ thường, không dấu)">
+    <div class="help-text">Dùng để đăng nhập vào app. VD: nhatroankhang → app nhập "nhatroankhang"</div>
+    <div class="btn-row">
+      <button class="btn-cancel" onclick="closeCreateModal()">Hủy</button>
+      <button class="btn-primary" id="btnCreate" onclick="createTenant()">Tạo tenant</button>
+    </div>
+  </div>
+</div>
+
+<!-- Detail Modal -->
+<div class="modal-overlay" id="detailModal">
+  <div class="modal">
+    <h2 id="detailTitle">📄 Chi tiết tenant</h2>
+    <div id="detailContent"></div>
+    <div class="btn-row" style="margin-top:1.5rem">
+      <button class="btn-cancel" onclick="closeDetailModal()">Đóng</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+let API_KEY = ''
+const API = ''
+
+function getHeaders() { return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY } }
+
+// === LOGIN ===
+function login() {
+  const key = document.getElementById('apiKeyInput').value.trim()
+  if (!key) { showError('Nhập ADMIN_API_KEY') ; return }
+  API_KEY = key
+  fetch(API + '/api/admin/tenants', { headers: getHeaders() })
+    .then(r => { if (!r.ok) throw new Error('Sai key'); return r.json() })
+    .then(() => { localStorage.setItem('admin_key', key); document.getElementById('loginScreen').style.display='none'; document.getElementById('app').classList.add('active'); loadData() })
+    .catch(() => { showError('API Key không hợp lệ'); API_KEY = '' })
+}
+
+function logout() { localStorage.removeItem('admin_key'); location.reload() }
+
+function showError(msg) { document.getElementById('loginError').textContent = msg }
+
+// Auto login
+const savedKey = localStorage.getItem('admin_key')
+if (savedKey) { document.getElementById('apiKeyInput').value = savedKey; login() }
+
+// === LOAD DATA ===
+async function loadData() {
+  try {
+    const [tenantsRes, healthRes] = await Promise.all([
+      fetch(API + '/api/admin/tenants', { headers: getHeaders() }),
+      fetch(API + '/api/health')
+    ])
+    const tenants = (await tenantsRes.json()).data || []
+    const health = await healthRes.json()
+
+    renderStats(tenants, health)
+    renderTable(tenants)
+  } catch (e) {
+    document.getElementById('tenantTable').innerHTML = '<div style="text-align:center;padding:2rem;color:#dc2626">❌ Lỗi tải dữ liệu: ' + e.message + '</div>'
+  }
+}
+
+function renderStats(tenants, health) {
+  const active = tenants.filter(t => t.status === 'active').length
+  const suspended = tenants.filter(t => t.status === 'suspended').length
+  const pending = tenants.filter(t => t.provisioning_status !== 'active' && t.provisioning_status !== 'failed').length
+  document.getElementById('stats').innerHTML = `
+    <div class="stat-card"><div class="label">Tổng số tenant</div><div class="value">${tenants.length}</div></div>
+    <div class="stat-card"><div class="label">Đang hoạt động</div><div class="value" style="color:#16a34a">${active}</div></div>
+    <div class="stat-card"><div class="label">Đã khóa</div><div class="value" style="color:#dc2626">${suspended}</div></div>
+    <div class="stat-card"><div class="label">Database</div><div class="value" style="font-size:1rem">${health.database === 'connected' ? '✅ OK' : '❌ Lỗi'}</div></div>
+  `
+}
+
+function renderTable(tenants) {
+  if (tenants.length === 0) {
+    document.getElementById('tenantTable').innerHTML = '<div style="text-align:center;padding:2rem;color:#94a3a8">Chưa có tenant nào. Bấm "Tạo tenant mới" để bắt đầu.</div>'
+    return
+  }
+  document.getElementById('tenantTable').innerHTML = `<table>
+    <thead><tr>
+      <th>Tên khách hàng</th>
+      <th>Subdomain</th>
+      <th>Email</th>
+      <th>Trạng thái</th>
+      <th>Provisioning</th>
+      <th>Ngày tạo</th>
+      <th></th>
+    </tr></thead>
+    <tbody>${tenants.map(t => {
+      const statusClass = t.status === 'active' ? 'active' : t.status === 'suspended' ? 'suspended' : 'pending'
+      const provClass = t.provisioning_status === 'active' || t.provisioning_status === 'migrations_done' ? 'active' : t.provisioning_status === 'failed' ? 'failed' : 'pending'
+      return `<tr>
+        <td><strong>${esc(t.tenant_name)}</strong></td>
+        <td><code style="background:#f1f5f9;padding:.1rem .4rem;border-radius:.3rem;font-size:.8rem">${esc(t.subdomain)}</code></td>
+        <td>${esc(t.email)}</td>
+        <td><span class="badge ${statusClass}">${t.status}</span></td>
+        <td><span class="badge ${provClass}">${t.provisioning_status || 'pending'}</span></td>
+        <td style="font-size:.8rem;color:#94a3a8">${new Date(t.created_at).toLocaleDateString('vi-VN')}</td>
+        <td class="actions">
+          <button class="view" onclick="viewTenant('${t.id}')">Chi tiết</button>
+          ${t.status === 'active' ? `<button class="suspend" onclick="suspendTenant('${t.id}')">Khóa</button>` : ''}
+          ${t.status === 'suspended' ? `<button class="activate" onclick="activateTenant('${t.id}')">Kích hoạt</button>` : ''}
+        </td>
+      </tr>`
+    }).join('')}</tbody>
+  </table>`
+}
+
+function esc(s) { if (!s) return ''; return String(s).replace(/[&<>"']/g, function(m) {
+    const map = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }
+    return map[m]
+  })
+}
+
+// === CREATE TENANT ===
+function openCreateModal() { document.getElementById('createModal').classList.add('active'); document.getElementById('inputName').focus() }
+function closeCreateModal() { document.getElementById('createModal').classList.remove('active') }
+
+async function createTenant() {
+  const name = document.getElementById('inputName').value.trim()
+  const email = document.getElementById('inputEmail').value.trim()
+  const subdomain = document.getElementById('inputSubdomain').value.trim().toLowerCase()
+  if (!name || !email || !subdomain) { toast('Điền đầy đủ thông tin', 'error'); return }
+
+  document.getElementById('btnCreate').disabled = true
+  document.getElementById('btnCreate').textContent = 'Đang tạo...'
+
+  try {
+    const res = await fetch(API + '/api/admin/register-tenant', {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ tenant_name: name, email, subdomain })
+    })
+    const data = await res.json()
+    if (data.error) { toast(data.message, 'error'); return }
+    toast(data.message, 'success')
+    closeCreateModal()
+    document.getElementById('inputName').value = ''
+    document.getElementById('inputEmail').value = ''
+    document.getElementById('inputSubdomain').value = ''
+    loadData()
+  } catch (e) { toast('Lỗi: ' + e.message, 'error') }
+  finally { document.getElementById('btnCreate').disabled = false; document.getElementById('btnCreate').textContent = 'Tạo tenant' }
+}
+
+// === VIEW TENANT ===
+async function viewTenant(id) {
+  try {
+    document.getElementById('detailModal').classList.add('active')
+    document.getElementById('detailContent').innerHTML = '<div class="loading"><div class="spinner"></div></div>'
+    const res = await fetch(API + '/api/admin/tenants/' + id, { headers: getHeaders() })
+    const data = (await res.json()).data
+    if (!data) { document.getElementById('detailContent').innerHTML = '<p style="color:#dc2626">Không tìm thấy</p>'; return }
+    document.getElementById('detailTitle').textContent = '📄 ' + data.tenant_name
+    document.getElementById('detailContent').innerHTML = `<div class="detail-grid">
+      <div class="detail-item"><label>ID</label><span style="font-size:.75rem">${esc(data.id)}</span></div>
+      <div class="detail-item"><label>Subdomain</label><span>${esc(data.subdomain)}</span></div>
+      <div class="detail-item full"><label>Email</label><span>${esc(data.email)}</span></div>
+      <div class="detail-item"><label>Trạng thái</label><span class="badge ${data.status === 'active' ? 'active' : 'suspended'}">${data.status}</span></div>
+      <div class="detail-item"><label>Provisioning</label><span class="badge ${data.provisioning_status === 'active' ? 'active' : 'pending'}">${data.provisioning_status || 'pending'}</span></div>
+      <div class="detail-item full"><label>Project Ref</label><span style="font-size:.75rem">${esc(data.supabase_project_ref || '—')}</span></div>
+      <div class="detail-item full"><label>API URL</label><span style="font-size:.75rem">${esc(data.supabase_api_url || '—')}</span></div>
+      <div class="detail-item full"><label>Ngày tạo</label><span>${new Date(data.created_at).toLocaleString('vi-VN')}</span></div>
+      ${data.provisioning_error ? `<div class="detail-item full"><label style="color:#dc2626">Lỗi</label><span style="color:#dc2626;font-size:.8rem">${esc(data.provisioning_error)}</span></div>` : ''}
+    </div>`
+  } catch (e) { toast('Lỗi: ' + e.message, 'error') }
+}
+function closeDetailModal() { document.getElementById('detailModal').classList.remove('active') }
+
+// === SUSPEND / ACTIVATE ===
+async function suspendTenant(id) {
+  if (!confirm('Khóa tenant này?')) return
+  try {
+    const res = await fetch(API + '/api/admin/tenants/' + id + '/suspend', { method: 'POST', headers: getHeaders() })
+    const data = await res.json()
+    if (data.error) { toast(data.message, 'error'); return }
+    toast(data.message, 'success')
+    loadData()
+  } catch (e) { toast('Lỗi: ' + e.message, 'error') }
+}
+
+async function activateTenant(id) {
+  if (!confirm('Kích hoạt lại tenant này?')) return
+  try {
+    const res = await fetch(API + '/api/admin/tenants/' + id + '/activate', { method: 'POST', headers: getHeaders() })
+    const data = await res.json()
+    if (data.error) { toast(data.message, 'error'); return }
+    toast(data.message, 'success')
+    loadData()
+  } catch (e) { toast('Lỗi: ' + e.message, 'error') }
+}
+
+// === TOAST ===
+function toast(msg, type) {
+  const el = document.getElementById('toast')
+  el.textContent = msg
+  el.className = 'toast ' + type + ' show'
+  setTimeout(() => el.classList.remove('show'), 4000)
+}
+
+// Enter key on login
+document.getElementById('apiKeyInput').addEventListener('keydown', e => { if (e.key === 'Enter') login() })
+</script>
+</body>
+</html>

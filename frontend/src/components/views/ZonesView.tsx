@@ -33,6 +33,7 @@ export const ZonesView: React.FC = () => {
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null)
   const [detailRooms, setDetailRooms] = useState<Room[]>([])
   const [loadingDetailRooms, setLoadingDetailRooms] = useState(false)
+  const [debugInfo, setDebugInfo] = useState<string | null>(null)
 
   // Modal & Form States
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -58,9 +59,30 @@ export const ZonesView: React.FC = () => {
 
   async function loadZones() {
     setLoading(true)
+    setDebugInfo(null)
     try {
-      const { data: zonesData } = await supabase.from('zones').select('*')
-      if (zonesData) {
+      const sessionStr = localStorage.getItem('ql_nhatro_session') || '{}'
+      let sessionInfo = 'Không có session'
+      try {
+        const s = JSON.parse(sessionStr)
+        const jwt = s.access_token || ''
+        const isMocked = jwt.startsWith('mocked-')
+        const uid = s.user?.id || ''
+        const role = s.user?.user_metadata?.role || ''
+        sessionInfo = `JWT: ${isMocked ? 'MOCKED' : 'REAL'}, role: ${role}, uid: ${uid.substring(0, 8)}...`
+      } catch {}
+
+      const { data: zonesData, error: zonesError } = await supabase.from('zones').select('*')
+      if (zonesError) {
+        setDebugInfo(`${sessionInfo}\nLỖI: ${zonesError.message}`)
+        setZones([])
+        return
+      }
+      if (!zonesData || zonesData.length === 0) {
+        setDebugInfo(`${sessionInfo}\nKhông có dữ liệu (zonesData is empty or null)`)
+        setZones([])
+        return
+      }
         const loadedZones = await Promise.all(
           zonesData.map(async (zone) => {
             // Count rooms in this zone
@@ -103,7 +125,6 @@ export const ZonesView: React.FC = () => {
           })
         )
         setZones(loadedZones)
-      }
     } catch (error) {
       console.error('Error loading zones:', error)
     } finally {
@@ -122,24 +143,31 @@ export const ZonesView: React.FC = () => {
     try {
       const { data: roomsData } = await supabase
         .from('rooms')
-        .select('*, tenants(id, full_name)')
+        .select('*')
         .eq('zone_id', zoneId)
 
-      if (roomsData) {
-        const loadedRooms = roomsData.map((room: any) => {
-          let tenantName = room.tenants?.full_name || ''
-          let dynamicStatus = room.status
+      if (roomsData && roomsData.length > 0) {
+        const roomIds = roomsData.map(r => r.id)
+        const { data: contracts } = await supabase
+          .from('contracts')
+          .select('room_id, tenants!inner(id, full_name)')
+          .in('room_id', roomIds)
+          .eq('status', 'active')
 
-          if (room.tenants?.id) {
-            dynamicStatus = 'occupied'
-          } else if (room.status === 'occupied') {
-            dynamicStatus = 'available'
+        const tenantByRoom: Record<string, { id: string; full_name: string }> = {}
+        if (contracts) {
+          for (const c of contracts) {
+            tenantByRoom[c.room_id] = c.tenants as any
           }
+        }
 
+        const loadedRooms = roomsData.map((room: any) => {
+          const tenantInfo = tenantByRoom[room.id]
+          const isOccupied = !!tenantInfo
           return {
             ...room,
-            status: dynamicStatus,
-            tenant_name: tenantName
+            status: isOccupied ? 'occupied' : room.status === 'occupied' ? 'available' : room.status,
+            tenant_name: tenantInfo?.full_name || ''
           }
         })
         setDetailRooms(loadedRooms as any)
@@ -148,6 +176,7 @@ export const ZonesView: React.FC = () => {
       }
     } catch (err) {
       console.error('Error loading detail rooms:', err)
+      setDetailRooms([])
     } finally {
       setLoadingDetailRooms(false)
     }
@@ -206,6 +235,7 @@ export const ZonesView: React.FC = () => {
             console.error(error)
           } else {
             await loadZones()
+            window.dispatchEvent(new Event('refresh-active-view'))
             setConfirmModal({
               isOpen: true,
               title: 'Xóa thành công',
@@ -269,18 +299,18 @@ export const ZonesView: React.FC = () => {
                 <ChevronRight className="h-3.5 w-3.5 text-slate-300" />
                 <span className="text-[#1D3557]">{currentZone.name}</span>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center flex-wrap gap-2 md:gap-3">
                 <button 
                   onClick={() => setSelectedZoneId(null)}
-                  className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors"
+                  className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors shrink-0"
                   title="Quay lại"
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
-                <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">
+                <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">
                   Chi tiết Khu vực: {currentZone.name}
                 </h2>
-                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider shrink-0 whitespace-nowrap ${
                   currentZone.status === 'active' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200/55' : 'bg-amber-50 text-amber-600 border border-amber-200/55'
                 }`}>
                   {currentZone.status === 'active' ? 'Đang hoạt động' : 'Bảo trì'}
@@ -436,50 +466,51 @@ export const ZonesView: React.FC = () => {
         </div>
       ) : (
         // ================= MAIN ZONES LIST VIEW =================
-        <div className="space-y-8 animate-fadeIn">
+        <div className="space-y-4 md:space-y-8 animate-fadeIn">
           {/* View Header */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
             <div>
-              <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Khu vực</h2>
-              <p className="text-slate-500 mt-1">Quản lý cơ sở, phòng trọ và tỷ lệ lấp đầy theo từng khu vực</p>
+              <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Khu vực</h2>
+              <p className="text-xs md:text-sm text-slate-500 mt-0.5">Quản lý cơ sở, phòng trọ và tỷ lệ lấp đầy theo từng khu vực</p>
             </div>
             <button
               onClick={handleOpenCreateModal}
-              className="flex items-center gap-2 px-4 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-sm font-semibold transition-all duration-200 shadow-lg shadow-[#1D3557]/10"
+              className="flex items-center justify-center gap-1.5 px-3 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold transition-all duration-200 shadow-sm shrink-0 whitespace-nowrap"
             >
               <Plus className="h-4 w-4" />
-              Thêm khu vực mới
+              <span className="hidden sm:inline">Thêm khu vực mới</span>
+              <span className="inline sm:hidden">Thêm</span>
             </button>
           </div>
 
           {/* Stats Summary Row */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)]">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Tổng số khu vực</p>
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold text-[#1D3557]">{zones.length.toString().padStart(2, '0')}</span>
-                <span className="text-xs text-[#4EA8DE] font-semibold">Hoạt động</span>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-6">
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)]">
+              <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Tổng số khu vực</p>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-2xl md:text-3xl font-extrabold text-[#1D3557]">{zones.length.toString().padStart(2, '0')}</span>
+                <span className="text-[10px] md:text-xs text-[#4EA8DE] font-semibold">Hoạt động</span>
               </div>
             </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)]">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Tỷ lệ lấp đầy</p>
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold text-[#1D3557]">{overallOccupancy}%</span>
-                <span className="text-xs text-emerald-600 font-semibold">↑ 2.4%</span>
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)]">
+              <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Tỷ lệ lấp đầy</p>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-2xl md:text-3xl font-extrabold text-[#1D3557]">{overallOccupancy}%</span>
+                <span className="text-[10px] md:text-xs text-emerald-600 font-semibold">↑ 2.4%</span>
               </div>
             </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)]">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Phòng trống</p>
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-extrabold text-[#1D3557]">{emptyRooms.toString().padStart(2, '0')}</span>
-                <span className="text-xs text-slate-400 font-semibold">Sẵn sàng</span>
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)]">
+              <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Phòng trống</p>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-2xl md:text-3xl font-extrabold text-[#1D3557]">{emptyRooms.toString().padStart(2, '0')}</span>
+                <span className="text-[10px] md:text-xs text-slate-400 font-semibold">Sẵn sàng</span>
               </div>
             </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)] border-l-4 border-[#4EA8DE]">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Doanh thu tháng</p>
-              <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-extrabold text-[#1D3557] font-mono">{(totalRevenue / 1000000).toFixed(1)}M</span>
-                <span className="text-xs text-slate-400 font-semibold">VNĐ</span>
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-200/80 shadow-[0_10px_30px_rgba(0,0,0,0.01)] border-l-4 border-[#4EA8DE]">
+              <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Doanh thu tháng</p>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl md:text-2xl font-extrabold text-[#1D3557] font-mono">{(totalRevenue / 1000000).toFixed(1)}M</span>
+                <span className="text-[10px] md:text-xs text-slate-400 font-semibold">VNĐ</span>
               </div>
             </div>
           </div>
@@ -586,8 +617,12 @@ export const ZonesView: React.FC = () => {
                   </div>
                 </div>
               ))
+            ) : debugInfo ? (
+              <div className="col-span-4 text-center p-6 bg-amber-50 border border-amber-200 rounded-3xl">
+                <pre className="text-xs text-amber-800 whitespace-pre-wrap text-left">{debugInfo}</pre>
+              </div>
             ) : (
-              <div className="col-span-3 text-center py-12 text-slate-400 bg-slate-50/50 rounded-3xl border border-dashed border-slate-200">
+              <div className="col-span-4 text-center py-12 text-slate-400 bg-slate-50/50 rounded-3xl border border-dashed border-slate-200">
                 Không tìm thấy khu vực nào. Vui lòng thêm khu vực mới.
               </div>
             )}
@@ -601,6 +636,7 @@ export const ZonesView: React.FC = () => {
         onClose={() => setIsModalOpen(false)}
         onSuccess={async () => {
           await loadZones()
+          window.dispatchEvent(new Event('refresh-active-view'))
           setConfirmModal({
             isOpen: true,
             title: modalMode === 'create' ? 'Thêm thành công' : 'Cập nhật thành công',

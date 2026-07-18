@@ -22,13 +22,14 @@ interface NotificationsViewProps {
   setNotifications: React.Dispatch<React.SetStateAction<AppNotification[]>>
   onUndo: (notif: AppNotification) => Promise<void>
   onNavigate: (tab: string) => void
+  onViewInvoice?: (invoiceId: string) => void
 }
 
 export const NotificationsView: React.FC<NotificationsViewProps> = ({
   notifications,
   setNotifications,
   onUndo,
-  onNavigate
+  onViewInvoice
 }) => {
   const [searchTerm, setSearchTerm] = useState('')
   const [filterType, setFilterType] = useState('all')
@@ -130,41 +131,40 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   })
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 md:space-y-8">
       {/* View Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight flex items-center gap-3">
-            <Bell className="h-8 w-8 text-[#4EA8DE]" />
-            Lịch sử hoạt động & Thông báo
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
+        <div className="flex items-center gap-2">
+          <Bell className="h-6 w-6 text-[#4EA8DE] shrink-0" />
+          <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">
+            Lịch sử & Thông báo
           </h2>
-          <p className="text-slate-500 mt-1">Xem chi tiết nhật ký thay đổi dữ liệu hệ thống, cảnh báo hạn hóa đơn và hoàn tác nhanh</p>
         </div>
         <button
           onClick={() => setNotifications([])}
-          className="flex items-center gap-2 px-4 py-2 border border-rose-200 text-rose-600 rounded-xl text-sm font-bold hover:bg-rose-50 transition-colors"
+          className="flex items-center justify-center gap-1.5 px-3 py-2 border border-rose-250 text-rose-600 rounded-xl text-xs md:text-sm font-bold hover:bg-rose-50 transition-colors w-full md:w-auto"
         >
-          <Trash2 className="h-4 w-4" />
-          Xóa tất cả nhật ký
+          <Trash2 className="h-4 w-4 shrink-0" />
+          <span>Xóa nhật ký</span>
         </button>
       </div>
 
       {/* Filters Bar */}
-      <div className="flex items-center gap-4 bg-white p-4 rounded-xl border border-slate-200/80 shadow-sm">
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-3 md:p-4 rounded-xl border border-slate-200/80 shadow-sm items-stretch">
         <div className="relative flex-1">
           <input
             type="text"
-            placeholder="Tìm kiếm nội dung, đối tượng thay đổi..."
+            placeholder="Tìm kiếm nội dung..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-4 pr-4 py-2.5 border border-slate-200/80 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] bg-slate-50/30 text-slate-800"
+            className="w-full pl-4 pr-4 py-2 border border-slate-200/80 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] bg-slate-50/30 text-slate-800"
           />
         </div>
         
         <select
           value={filterType}
           onChange={(e) => setFilterType(e.target.value)}
-          className="px-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] font-semibold text-slate-700 bg-slate-50/30"
+          className="px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] font-semibold text-slate-700 bg-slate-50/30"
         >
           <option value="all">Tất cả hoạt động</option>
           <option value="mutation">Thay đổi dữ liệu</option>
@@ -184,9 +184,9 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               const dateStr = dateObj.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
               
               return (
-                <div key={notif.id} className="p-6 hover:bg-slate-50/30 transition-colors flex items-start gap-4">
+                <div key={notif.id} className="p-4 md:p-6 hover:bg-slate-50/30 transition-colors flex items-start gap-3 md:gap-4">
                   {/* Category Icons */}
-                  <div className={`p-3 rounded-2xl shrink-0 ${
+                  <div className={`p-2.5 md:p-3 rounded-2xl shrink-0 ${
                     notif.type === 'invoice_overdue' 
                       ? 'bg-rose-50 text-rose-600' 
                       : notif.type === 'invoice_due' 
@@ -199,24 +199,24 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                       ? 'bg-rose-50 text-rose-600'
                       : 'bg-indigo-50 text-indigo-600'
                   }`}>
-                    {notif.type === 'invoice_overdue' && <AlertCircle className="h-6 w-6" />}
-                    {notif.type === 'invoice_due' && <Clock className="h-6 w-6" />}
-                    {notif.type === 'payment' && <CheckCircle2 className="h-6 w-6" />}
-                    {notif.type === 'mutation' && notif.mutationInfo?.action === 'insert' && <PlusCircle className="h-6 w-6" />}
-                    {notif.type === 'mutation' && notif.mutationInfo?.action === 'update' && <Edit3 className="h-6 w-6" />}
-                    {notif.type === 'mutation' && notif.mutationInfo?.action === 'delete' && <Trash2 className="h-6 w-6" />}
+                    {notif.type === 'invoice_overdue' && <AlertCircle className="h-5 w-5 md:h-6 md:w-6" />}
+                    {notif.type === 'invoice_due' && <Clock className="h-5 w-5 md:h-6 md:w-6" />}
+                    {notif.type === 'payment' && <CheckCircle2 className="h-5 w-5 md:h-6 md:w-6" />}
+                    {notif.type === 'mutation' && notif.mutationInfo?.action === 'insert' && <PlusCircle className="h-5 w-5 md:h-6 md:w-6" />}
+                    {notif.type === 'mutation' && notif.mutationInfo?.action === 'update' && <Edit3 className="h-5 w-5 md:h-6 md:w-6" />}
+                    {notif.type === 'mutation' && notif.mutationInfo?.action === 'delete' && <Trash2 className="h-5 w-5 md:h-6 md:w-6" />}
                   </div>
 
                   {/* Text Content */}
-                  <div className="flex-1 space-y-2">
-                    <div className="flex items-center justify-between gap-4">
-                      <h4 className="font-bold text-slate-900 text-base">{notif.title}</h4>
-                      <span className="text-xs text-slate-400 font-mono font-medium">
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-4">
+                      <h4 className="font-bold text-slate-900 text-sm md:text-base truncate">{notif.title}</h4>
+                      <span className="text-[10px] text-slate-400 font-mono font-medium">
                         {timeStr} - {dateStr}
                       </span>
                     </div>
                     
-                    <p className="text-sm text-slate-600 leading-relaxed font-medium">
+                    <p className="text-xs md:text-sm text-slate-600 leading-relaxed font-medium break-words">
                       {getDetailedDescription(notif)}
                     </p>
 
@@ -224,7 +224,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                     <div className="flex items-center gap-3 pt-2">
                       {notif.invoiceId && (
                         <button
-                          onClick={() => onNavigate('invoices')}
+                          onClick={() => notif.invoiceId && onViewInvoice?.(notif.invoiceId)}
                           className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white text-xs rounded-lg font-bold transition-colors"
                         >
                           <Eye className="h-3.5 w-3.5" />

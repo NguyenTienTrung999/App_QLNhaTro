@@ -50,6 +50,23 @@ export const ExpensesView: React.FC = () => {
   const [isAutoRecurring, setIsAutoRecurring] = useState(false)
   
   const [submitting, setSubmitting] = useState(false)
+
+  // Custom Confirmation Dialog State
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean
+    title: string
+    message: string
+    showCancel?: boolean
+    type?: 'success' | 'error' | 'warning' | 'danger'
+    onConfirm: () => void
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    showCancel: true,
+    type: 'warning',
+    onConfirm: () => {}
+  })
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // Range and financial stats state
@@ -161,6 +178,8 @@ export const ExpensesView: React.FC = () => {
 
   useEffect(() => {
     loadData()
+    window.addEventListener('refresh-active-view', loadData)
+    return () => window.removeEventListener('refresh-active-view', loadData)
   }, [])
 
   const handleCreateExpense = async (e: React.FormEvent) => {
@@ -194,6 +213,7 @@ export const ExpensesView: React.FC = () => {
         setIsModalOpen(false)
         setMessage(null)
         loadData()
+        window.dispatchEvent(new Event('refresh-active-view'))
       }, 1000)
     } catch (err: any) {
       setMessage({ type: 'error', text: `Lỗi: ${err.message}` })
@@ -203,14 +223,30 @@ export const ExpensesView: React.FC = () => {
   }
 
   const handleDeleteExpense = async (id: string) => {
-    if (!confirm('Bạn có chắc chắn muốn xóa khoản chi này không?')) return
-    try {
-      const { error } = await supabase.from('expenses').delete().eq('id', id)
-      if (error) throw error
-      loadData()
-    } catch (err: any) {
-      alert(`Lỗi khi xóa: ${err.message}`)
-    }
+    setConfirmModal({
+      isOpen: true,
+      title: 'Xác nhận xóa',
+      message: 'Bạn có chắc chắn muốn xóa khoản chi này không?',
+      showCancel: true,
+      type: 'danger',
+      onConfirm: async () => {
+        try {
+          const { error } = await supabase.from('expenses').delete().eq('id', id)
+          if (error) throw error
+          loadData()
+          window.dispatchEvent(new Event('refresh-active-view'))
+        } catch (err: any) {
+          setConfirmModal({
+            isOpen: true,
+            title: 'Lỗi khi xóa',
+            message: `Lỗi khi xóa: ${err.message}`,
+            showCancel: false,
+            type: 'error',
+            onConfirm: () => {}
+          })
+        }
+      }
+    })
   }
 
   function getTaxDateRange() {
@@ -243,7 +279,30 @@ export const ExpensesView: React.FC = () => {
     if (py && py.api && py.api.export_tax_excel) {
       try {
         const { start, end } = getTaxDateRange()
-        const res = await py.api.export_tax_excel(start, end)
+        // Lấy dữ liệu từ Supabase nếu đang dùng Supabase mode
+        const { data: invoices } = await supabase
+          .from('invoices')
+          .select('*, rooms(name), tenants(full_name, phone, id_card)')
+          .eq('status', 'paid')
+          .gte('billing_month', start)
+          .lte('billing_month', end)
+        const { data: expenses } = await supabase
+          .from('expenses')
+          .select('*, rooms(name)')
+          .gte('expense_date', `${start}-01`)
+          .lte('expense_date', `${end}-31`)
+        const invoicesData = (invoices || []).map((r: any) => ({
+          ...r,
+          room_name: r.rooms?.name || '',
+          tenant_name: r.tenants?.full_name || '',
+          tenant_phone: r.tenants?.phone || '',
+          tenant_id_card: r.tenants?.id_card || ''
+        }))
+        const expensesData = (expenses || []).map((e: any) => ({
+          ...e,
+          room_name: e.rooms?.name || ''
+        }))
+        const res = await py.api.export_tax_excel(start, end, invoicesData, expensesData)
         if (res.error) {
           setTaxMessage({ type: 'error', text: `Lỗi xuất Excel: ${res.error}` })
         } else if (res.status === 'success') {
@@ -262,7 +321,20 @@ export const ExpensesView: React.FC = () => {
     if (py && py.api && py.api.export_tax_zip) {
       try {
         const { start, end } = getTaxDateRange()
-        const res = await py.api.export_tax_zip(start, end)
+        const { data: invoices } = await supabase
+          .from('invoices')
+          .select('*, rooms(name), tenants(full_name, phone, id_card)')
+          .eq('status', 'paid')
+          .gte('billing_month', start)
+          .lte('billing_month', end)
+        const invoicesData = (invoices || []).map((r: any) => ({
+          ...r,
+          room_name: r.rooms?.name || '',
+          tenant_name: r.tenants?.full_name || '',
+          tenant_phone: r.tenants?.phone || '',
+          tenant_id_card: r.tenants?.id_card || ''
+        }))
+        const res = await py.api.export_tax_zip(start, end, invoicesData)
         if (res.error) {
           setTaxMessage({ type: 'error', text: `Lỗi đóng gói ZIP: ${res.error}` })
         } else if (res.status === 'success') {
@@ -344,53 +416,53 @@ export const ExpensesView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
         <div>
-          <h2 className="text-xl font-extrabold text-[#1D3557]">Quản lý chi phí chi ra</h2>
-          <p className="text-xs text-slate-500 font-medium">Theo dõi các khoản chi bảo trì phòng trọ và phí vận hành hệ thống định kỳ.</p>
+          <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý chi phí chi ra</h2>
+          <p className="text-xs md:text-sm text-slate-500 mt-0.5">Theo dõi các khoản chi bảo trì phòng trọ và phí vận hành hệ thống định kỳ.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 md:flex items-center gap-2 w-full md:w-auto">
           <button
             onClick={() => {
               setSimulatedFiles(null)
               setTaxMessage(null)
               setIsTaxModalOpen(true)
             }}
-            className="flex items-center gap-1.5 px-5 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold transition-all shadow-md shrink-0"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs md:text-sm font-bold transition-all shadow-sm w-full md:w-auto"
           >
-            <FileText className="h-4 w-4 text-[#4EA8DE]" />
-            Tải sao kê thuế
+            <FileText className="h-4 w-4 text-[#4EA8DE] shrink-0" />
+            <span>Sao kê thuế</span>
           </button>
           <button
             onClick={() => {
               setMessage(null)
               setIsModalOpen(true)
             }}
-            className="flex items-center gap-1.5 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shrink-0"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs md:text-sm font-bold transition-all shadow-sm w-full md:w-auto"
           >
-            <Plus className="h-4 w-4" />
-            Ghi nhận chi phí mới
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>Ghi nhận chi</span>
           </button>
         </div>
       </div>
 
       {/* Financial stats filters */}
-      <div className="bg-white p-5 rounded-[24px] border border-slate-200/40 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="bg-white p-4 md:p-5 rounded-[24px] border border-slate-200/40 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h3 className="text-xs font-bold text-[#1D3557] uppercase tracking-wider">Báo cáo doanh thu & chi phí</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">Đối chiếu doanh thu thực thu, tổng chi và lợi nhuận ròng theo chu kỳ chọn.</p>
           </div>
           
-          <div className="flex bg-[#F3F4FD] p-1 rounded-full text-[11px] font-bold w-full sm:w-auto shrink-0 border border-slate-100">
+          <div className="flex bg-[#F3F4FD] p-1 rounded-full text-[10px] md:text-[11px] font-bold w-full sm:w-auto shrink-0 border border-slate-100 justify-between sm:justify-start">
             {(['month', 'year', 'custom'] as const).map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPeriod(p)}
-                className={`px-4 py-1.5 rounded-full text-center transition-all ${
+                className={`px-3 md:px-4 py-1.5 rounded-full text-center transition-all flex-1 sm:flex-initial ${
                   period === p
-                    ? 'bg-[#1D3557] text-white shadow-sm'
+                    ? 'bg-[#1D3557] text-white shadow-xs'
                     : 'text-[#49454F] hover:text-[#1C1B1F]'
                 }`}
               >
@@ -509,41 +581,41 @@ export const ExpensesView: React.FC = () => {
       </div>
 
       {/* Filter and search bar */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/40 flex flex-col md:flex-row gap-4 items-center justify-between shadow-sm">
-        <div className="relative w-full md:w-80">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+      <div className="bg-white p-4 rounded-3xl border border-slate-200/40 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between shadow-sm">
+        <div className="relative w-full sm:max-w-xs">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Tìm theo mô tả chi phí..."
-            className="w-full pl-10 pr-4 py-2 border border-slate-100 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+            className="w-full pl-9 pr-4 py-2 border border-slate-100 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-500 font-medium">Loại:</span>
+        <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 bg-slate-50/50 border border-slate-100 rounded-xl px-2.5 py-1.5 justify-between">
+            <span className="text-[10px] text-slate-400 font-bold uppercase shrink-0">Loại:</span>
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value as any)}
-              className="px-3 py-1.5 border border-slate-100 bg-slate-50/50 rounded-xl text-xs font-semibold focus:outline-none focus:border-[#4EA8DE] text-slate-700"
+              className="bg-transparent text-xs font-semibold focus:outline-none text-[#1D3557] w-full text-right"
             >
               <option value="all">Tất cả</option>
-              <option value="one_off">Phát sinh phòng</option>
-              <option value="recurring">Định kỳ tháng</option>
+              <option value="one_off">Phát sinh</option>
+              <option value="recurring">Định kỳ</option>
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-500 font-medium">Phòng:</span>
+          <div className="flex items-center gap-1.5 bg-slate-50/50 border border-slate-100 rounded-xl px-2.5 py-1.5 justify-between">
+            <span className="text-[10px] text-slate-400 font-bold uppercase shrink-0">Phòng:</span>
             <select
               value={selectedRoomId}
               onChange={(e) => setSelectedRoomId(e.target.value)}
-              className="px-3 py-1.5 border border-slate-100 bg-slate-50/50 rounded-xl text-xs font-semibold focus:outline-none focus:border-[#4EA8DE] text-slate-700"
+              className="bg-transparent text-xs font-semibold focus:outline-none text-[#1D3557] w-full text-right max-w-[90px] truncate"
             >
-              <option value="all">Tất cả phòng</option>
-              <option value="system">Không liên kết phòng</option>
+              <option value="all">Tất cả</option>
+              <option value="system">Chung</option>
               {rooms.map(r => (
                 <option key={r.id} value={r.id}>{r.name}</option>
               ))}
@@ -564,25 +636,46 @@ export const ExpensesView: React.FC = () => {
             Không có khoản chi phí nào phù hợp với bộ lọc tìm kiếm.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <div 
+            className="overflow-x-auto cursor-grab active:cursor-grabbing select-none"
+            onMouseDown={(e) => {
+              const container = e.currentTarget;
+              const startX = e.pageX - container.offsetLeft;
+              const scrollLeft = container.scrollLeft;
+              
+              const handleMouseMove = (moveEvent: MouseEvent) => {
+                const x = moveEvent.pageX - container.offsetLeft;
+                const walk = (x - startX) * 1.5;
+                container.scrollLeft = scrollLeft - walk;
+              };
+              
+              const handleMouseUp = () => {
+                document.removeEventListener('mousemove', handleMouseMove);
+                document.removeEventListener('mouseup', handleMouseUp);
+              };
+              
+              document.addEventListener('mousemove', handleMouseMove);
+              document.addEventListener('mouseup', handleMouseUp);
+            }}
+          >
+            <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
                 <tr className="border-b border-slate-100 text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50/50">
-                  <th className="py-3.5 px-6">Ngày chi</th>
-                  <th className="py-3.5 px-6">Khoản chi</th>
-                  <th className="py-3.5 px-6">Phòng liên kết</th>
-                  <th className="py-3.5 px-6">Loại chi phí</th>
-                  <th className="py-3.5 px-6">Số tiền</th>
-                  <th className="py-3.5 px-6 text-center">Thao tác</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Ngày chi</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Khoản chi</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Phòng liên kết</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Loại chi phí</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Số tiền</th>
+                  <th className="py-3.5 px-6 text-center whitespace-nowrap">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50 text-xs text-slate-700">
                 {filteredExpenses.map(exp => (
                   <tr key={exp.id} className="hover:bg-slate-50/40 transition-colors">
-                    <td className="py-3.5 px-6 font-semibold font-mono text-slate-500">
+                    <td className="py-3.5 px-6 font-semibold font-mono text-slate-500 whitespace-nowrap">
                       {new Date(exp.expense_date).toLocaleDateString('vi-VN')}
                     </td>
-                    <td className="py-3.5 px-6 font-bold text-slate-800">
+                    <td className="py-3.5 px-6 font-bold text-slate-800 whitespace-nowrap">
                       {exp.description}
                       {exp.is_auto_recurring && (
                         <span className="ml-2 px-2 py-0.5 bg-emerald-50 text-emerald-600 rounded text-[9px] font-bold">
@@ -590,7 +683,7 @@ export const ExpensesView: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-6">
+                    <td className="py-3.5 px-6 whitespace-nowrap">
                       {exp.rooms ? (
                         <span className="px-2.5 py-0.5 bg-slate-100 text-slate-700 font-bold rounded-lg text-[10px]">
                           {exp.rooms.name}
@@ -599,17 +692,17 @@ export const ExpensesView: React.FC = () => {
                         <span className="text-slate-400 italic">Vận hành chung</span>
                       )}
                     </td>
-                    <td className="py-3.5 px-6 font-semibold">
+                    <td className="py-3.5 px-6 font-semibold whitespace-nowrap">
                       {exp.type === 'one_off' ? (
                         <span className="text-amber-600">Phát sinh một lần</span>
                       ) : (
                         <span className="text-sky-600">Định kỳ cố định</span>
                       )}
                     </td>
-                    <td className="py-3.5 px-6 font-extrabold font-mono text-rose-600">
+                    <td className="py-3.5 px-6 font-extrabold font-mono text-rose-600 whitespace-nowrap">
                       -{Number(exp.amount).toLocaleString('vi-VN')} đ
                     </td>
-                    <td className="py-3.5 px-6 text-center">
+                    <td className="py-3.5 px-6 text-center whitespace-nowrap">
                       <button
                         onClick={() => handleDeleteExpense(exp.id)}
                         className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-xl transition-all"
@@ -1026,6 +1119,57 @@ export const ExpensesView: React.FC = () => {
                 className="px-5 py-2 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
               >
                 Đóng lại
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmModal.isOpen && (
+        <div className="fixed inset-0 bg-[#1C1B1F]/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[28px] max-w-md w-full p-6 border border-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              {confirmModal.type === 'success' ? (
+                <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-2xl">
+                  <CheckCircle2 className="h-6 w-6" />
+                </div>
+              ) : confirmModal.type === 'error' ? (
+                <div className="p-2.5 bg-rose-50 text-rose-600 rounded-2xl">
+                  <X className="h-6 w-6" />
+                </div>
+              ) : (
+                <div className="p-2.5 bg-amber-50 text-amber-600 rounded-2xl">
+                  <AlertTriangle className="h-6 w-6 text-amber-500" />
+                </div>
+              )}
+              <h3 className="font-extrabold text-lg text-[#1C1B1F]">{confirmModal.title}</h3>
+            </div>
+            <p className="text-sm text-[#49454F] font-medium leading-relaxed whitespace-pre-line">{confirmModal.message}</p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              {confirmModal.showCancel !== false && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal({ ...confirmModal, isOpen: false })}
+                  className="px-5 py-2.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-xs font-semibold"
+                >
+                  Hủy bỏ
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmModal({ ...confirmModal, isOpen: false })
+                  confirmModal.onConfirm()
+                }}
+                className={`px-5 py-2.5 rounded-xl text-xs font-bold shadow-sm ${
+                  confirmModal.type === 'success'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : confirmModal.type === 'error' || confirmModal.type === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-[#1D3557] hover:bg-[#1D3557]/90 text-white'
+                }`}
+              >
+                {confirmModal.showCancel === false ? 'Đã hiểu' : 'Xác nhận'}
               </button>
             </div>
           </div>

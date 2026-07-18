@@ -1,9 +1,14 @@
 # Python
 **/__pycache__/
 **/*.pyc
+**/*.egg-info/
+**/venv/
 backend/venv/
 backend/.env
+backend/build/
+backend/frontend_dist/
 backend/notifications.json
+backend/AppQLNhaTro.spec
 
 # Node / Frontend
 **/node_modules/
@@ -12,6 +17,25 @@ frontend/tsconfig.tsbuildinfo
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+frontend/capacitor.config.json
+
+# Android (build outputs & secrets)
+frontend/android/.gradle/
+frontend/android/app/build/
+frontend/android/local.properties
+frontend/android/captures/
+frontend/android/app/app-qlnt.jks
+
+# Central Backend
+central-backend/.env
+central-backend/node_modules/
+
+# Build outputs
+dist/
+build_temp/
+build/
+**/*.exe
+**/*.apk
 
 # IDE / Editor / Tools
 .vscode/
@@ -21,6 +45,15 @@ frontend/.env.*
 .agents/
 .trellis/
 skills-lock.json
+.gemini/
+.stitch/
+
+# Supabase CLI
+supabase/
 
 # Logs
 *.log
+
+# System
+Thumbs.db
+.DS_Store

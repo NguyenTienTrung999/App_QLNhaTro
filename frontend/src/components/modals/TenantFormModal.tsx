@@ -130,7 +130,7 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
         setTenantDeposit(0)
         setPrevRoomId('')
         setActiveContractId('')
-        setAutoContract(false) // Default to false if tenant is not forced to have a contract
+        setAutoContract(true) // Tự động tạo hợp đồng khi thêm người ở mới
         setContractDuration('1y')
         setFormError('')
       }
@@ -249,6 +249,7 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
       }
     }
 
+    if (submitting) return
     setSubmitting(true)
     setFormError('')
 
@@ -281,14 +282,14 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
         if (tenantErr) throw tenantErr
         tenantId = newTenant.id
 
-        // 2. Create Active Contract if a room is selected
-        if (tenantRoomId) {
+        // 2. Create Active Contract only if autoContract AND a room is selected
+        if (autoContract && tenantRoomId) {
           const contractPayload = {
             room_id: tenantRoomId,
             tenant_id: tenantId,
             start_date: tenantArrivalDate,
-            end_date: autoContract ? (tenantDepartureDate || null) : null,
-            deposit: autoContract ? (tenantDeposit || 0) : 0,
+            end_date: tenantDepartureDate || null,
+            deposit: tenantDeposit || 0,
             status: 'active'
           }
           const { error: contractErr } = await supabase.from('contracts').insert(contractPayload)
@@ -306,13 +307,13 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
           .eq('id', tenantId)
         if (tenantErr) throw tenantErr
 
-        // 2. Sync / Update active contract based on room assignment
-        if (tenantRoomId) {
+        // 2. Sync contract based on room assignment and autoContract flag
+        if (autoContract && tenantRoomId) {
           const contractPayload = {
             room_id: tenantRoomId,
             start_date: tenantArrivalDate,
-            end_date: autoContract ? (tenantDepartureDate || null) : null,
-            deposit: autoContract ? (tenantDeposit || 0) : 0
+            end_date: tenantDepartureDate || null,
+            deposit: tenantDeposit || 0
           }
           if (activeContractId) {
             const { error: contractErr } = await supabase
@@ -321,34 +322,42 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
               .eq('id', activeContractId)
             if (contractErr) throw contractErr
 
-            // Sync old and new room status
             if (prevRoomId && prevRoomId !== tenantRoomId) {
               await supabase.from('rooms').update({ status: 'available' }).eq('id', prevRoomId)
               await supabase.from('rooms').update({ status: 'occupied' }).eq('id', tenantRoomId)
             }
           } else {
-            // In case the tenant previously had no active contract, create one
-            const newContractPayload = {
-              ...contractPayload,
-              tenant_id: tenantId,
-              status: 'active'
+            // Check if tenant already has an active contract before creating new one
+            const { data: existingContract } = await supabase
+              .from('contracts')
+              .select('id')
+              .eq('tenant_id', tenantId)
+              .eq('status', 'active')
+              .maybeSingle()
+
+            if (existingContract) {
+              await supabase.from('contracts').update(contractPayload).eq('id', existingContract.id)
+            } else {
+              const newContractPayload = {
+                ...contractPayload,
+                tenant_id: tenantId,
+                status: 'active'
+              }
+              const { error: contractErr } = await supabase.from('contracts').insert(newContractPayload)
+              if (contractErr) throw contractErr
             }
-            const { error: contractErr } = await supabase.from('contracts').insert(newContractPayload)
-            if (contractErr) throw contractErr
             await supabase.from('rooms').update({ status: 'occupied' }).eq('id', tenantRoomId)
           }
-        } else {
-          // If no room is selected but they previously had a contract, terminate it
-          if (activeContractId) {
-            const { error: deleteErr } = await supabase
-              .from('contracts')
-              .delete()
-              .eq('id', activeContractId)
-            if (deleteErr) throw deleteErr
+        } else if (!autoContract && activeContractId) {
+          // autoContract is off but tenant has an active contract → terminate it
+          const { error: deleteErr } = await supabase
+            .from('contracts')
+            .delete()
+            .eq('id', activeContractId)
+          if (deleteErr) throw deleteErr
 
-            if (prevRoomId) {
-              await supabase.from('rooms').update({ status: 'available' }).eq('id', prevRoomId)
-            }
+          if (prevRoomId) {
+            await supabase.from('rooms').update({ status: 'available' }).eq('id', prevRoomId)
           }
         }
       }
@@ -364,186 +373,186 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
 
   if (!shouldRender) return null
 
-  // Filter available rooms based on selected zone
+  // Filter rooms based on selected zone (show available + occupied, hide maintenance)
   // Note: if editing, the tenant's current room is also shown as an option
   const filteredRooms = rooms.filter(r => {
     const isSameZone = r.zone_id === tenantZoneId
-    const isAvailable = r.status === 'available'
+    const isNotMaintenance = r.status !== 'maintenance'
     const isCurrentRoom = r.id === prevRoomId
-    return isSameZone && (isAvailable || isCurrentRoom)
+    return isSameZone && (isNotMaintenance || isCurrentRoom)
   })
 
   return (
     <div className={`fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 transition-all duration-150 ${isClosing ? 'opacity-0' : 'animate-backdrop-in'}`}>
       <div className={`bg-white rounded-3xl w-full max-w-4xl max-h-[95vh] flex flex-col shadow-[0_25px_60px_rgba(0,0,0,0.15)] border border-slate-100 overflow-hidden transition-all duration-150 ${isClosing ? 'scale-95 opacity-0' : 'animate-content-in'}`}>
         {/* Header */}
-        <div className="bg-[#1D3557] px-6 py-4.5 flex items-center justify-between text-white shrink-0">
-          <h3 className="font-bold text-lg">
-            {mode === 'create' ? 'Thêm khách thuê mới & Nhận phòng' : 'Chỉnh sửa hồ sơ khách thuê'}
+        <div className="bg-[#1D3557] px-4 md:px-6 py-3.5 md:py-4.5 flex items-center justify-between text-white shrink-0">
+          <h3 className="font-bold text-sm md:text-lg truncate">
+            {mode === 'create' ? 'Thêm khách thuê & Nhận phòng' : 'Chỉnh sửa hồ sơ khách thuê'}
           </h3>
           <button type="button" onClick={onClose} className="p-1 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition-colors">
             <X className="h-5 w-5" />
           </button>
         </div>
-
+ 
         {/* Scrollable Form body in two column layout */}
-        <form onSubmit={handleSaveTenant} className="p-6 space-y-6 overflow-y-auto flex-1">
+        <form onSubmit={handleSaveTenant} className="p-4 md:p-6 space-y-4 md:space-y-6 overflow-y-auto flex-1">
           {formError && (
             <div className="p-3 bg-rose-50 text-rose-800 text-xs font-semibold rounded-xl border border-rose-100 text-center">
               {formError}
             </div>
           )}
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+ 
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 items-start">
             {/* Left Column: Personal info & police registration */}
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <h4 className="text-xs font-bold text-[#1D3557] uppercase tracking-wider pb-2 border-b border-slate-100">
                 Thông tin cá nhân & Đăng ký tạm trú
               </h4>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Họ và tên *</label>
+ 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Họ và tên *</label>
                   <input
                     type="text"
                     required
                     value={tenantName}
                     onChange={(e) => setTenantName(e.target.value)}
                     placeholder="Nguyễn Văn A"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   />
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Số điện thoại *</label>
+ 
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Số điện thoại *</label>
                   <input
                     type="text"
                     required
                     value={tenantPhone}
                     onChange={(e) => setTenantPhone(e.target.value)}
                     placeholder="09xx xxx xxx"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   />
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Giới tính *</label>
+ 
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Giới tính *</label>
                   <select
                     value={tenantGender}
                     onChange={(e) => setTenantGender(e.target.value)}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   >
                     <option value="Nam">Nam</option>
                     <option value="Nữ">Nữ</option>
                   </select>
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Năm sinh *</label>
+ 
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Năm sinh *</label>
                   <input
                     type="text"
                     required
                     value={tenantBirthYear}
                     onChange={(e) => setTenantBirthYear(e.target.value)}
                     placeholder="1995"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   />
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Số CCCD *</label>
+ 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Số CCCD *</label>
                   <input
                     type="text"
                     required
                     value={tenantIdCard}
                     onChange={(e) => setTenantIdCard(e.target.value)}
                     placeholder="012345678901"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
                   />
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Quê quán *</label>
+ 
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Quê quán *</label>
                   <input
                     type="text"
                     required
                     value={tenantHometown}
                     onChange={(e) => setTenantHometown(e.target.value)}
                     placeholder="Hải Phòng..."
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   />
                 </div>
               </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Nơi đăng ký HK thường trú *</label>
+ 
+              <div className="space-y-1">
+                <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Nơi đăng ký HK thường trú *</label>
                 <input
                   type="text"
                   required
                   value={tenantPermanentAddress}
                   onChange={(e) => setTenantPermanentAddress(e.target.value)}
                   placeholder="Số 12 Ngõ 34, P. Láng Thượng, Q. Đống Đa, Hà Nội"
-                  className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                  className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                 />
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Nghề nghiệp</label>
+ 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Nghề nghiệp</label>
                   <input
                     type="text"
                     value={tenantOccupation}
                     onChange={(e) => setTenantOccupation(e.target.value)}
                     placeholder="Kỹ sư, Sinh viên..."
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   />
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Lý do tạm trú *</label>
+ 
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Lý do tạm trú *</label>
                   <input
                     type="text"
                     required
                     value={tenantReason}
                     onChange={(e) => setTenantReason(e.target.value)}
                     placeholder="Thuê nhà để ở"
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
                   />
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Ngày bắt đầu tạm trú *</label>
+ 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Ngày bắt đầu tạm trú *</label>
                   <input
                     type="date"
                     required
                     value={tenantArrivalDate}
                     onChange={(e) => setTenantArrivalDate(e.target.value)}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
                   />
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Ngày kết thúc tạm trú</label>
+ 
+                <div className="space-y-1">
+                  <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider">Ngày kết thúc tạm trú</label>
                   <input
                     type="date"
                     value={tenantDepartureDate}
                     onChange={(e) => setTenantDepartureDate(e.target.value)}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
                   />
                 </div>
               </div>
             </div>
-
+ 
             {/* Right Column: Room assignment & Avatar */}
-            <div className="space-y-5">
-              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-150 space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200/60">
+            <div className="space-y-4">
+              <div className="bg-slate-50 p-4 md:p-5 rounded-2xl border border-slate-150 space-y-3.5">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 flex-wrap gap-2">
                   <h4 className="text-xs font-bold text-[#1D3557] uppercase tracking-wider">
                     Thông tin Nhận phòng & Đặt cọc
                   </h4>
@@ -559,7 +568,7 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
                   </label>
                 </div>
                 
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-600">Chọn Khu vực *</label>
                   <select
                     required
@@ -568,7 +577,7 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
                       setTenantZoneId(e.target.value)
                       setTenantRoomId('')
                     }}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold"
                   >
                     <option value="" disabled>-- Chọn Khu vực --</option>
                     {zones.map(z => (
@@ -576,15 +585,15 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
                     ))}
                   </select>
                 </div>
-
-                <div className="space-y-1.5">
+ 
+                <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-600">Chọn Phòng *</label>
                   <select
                     required
                     disabled={!tenantZoneId}
                     value={tenantRoomId}
                     onChange={(e) => setTenantRoomId(e.target.value)}
-                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold disabled:bg-slate-100 disabled:text-slate-400"
+                    className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-semibold disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     <option value="" disabled>-- Chọn Phòng --</option>
                     {filteredRooms.map(r => (
@@ -594,10 +603,10 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
                     ))}
                   </select>
                 </div>
-
+ 
                 {autoContract && tenantRoomId && (
                   <>
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-600">Thời hạn hợp đồng</label>
                       <div className="grid grid-cols-3 gap-2">
                         {[
@@ -609,7 +618,7 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
                             key={opt.value}
                             type="button"
                             onClick={() => setContractDuration(opt.value as any)}
-                            className={`py-2 rounded-xl text-xs font-bold transition-all border ${
+                            className={`py-1.5 md:py-2 rounded-xl text-xs font-bold transition-all border ${
                               contractDuration === opt.value
                                 ? 'bg-[#1D3557] text-white border-[#1D3557] shadow-sm'
                                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -620,24 +629,24 @@ export const TenantFormModal: React.FC<TenantFormModalProps> = ({
                         ))}
                       </div>
                     </div>
-
-                    <div className="space-y-1.5">
+ 
+                    <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-600">Tiền đặt cọc phòng (VNĐ)</label>
                       <input
                         type="number"
                         value={tenantDeposit}
                         onChange={(e) => setTenantDeposit(Number(e.target.value))}
                         placeholder="Ví dụ: 3000000"
-                        className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-mono font-bold"
+                        className="w-full px-3 py-1.5 md:px-3.5 md:py-2 border border-slate-200 rounded-xl text-xs md:text-sm focus:outline-none focus:border-[#4EA8DE] bg-white text-slate-800 font-mono font-bold"
                       />
                     </div>
                   </>
                 )}
               </div>
-
+ 
               {/* Avatar selection */}
               <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Ảnh đại diện</label>
+                <label className="text-[10px] md:text-xs font-bold text-slate-500 uppercase tracking-wider block">Ảnh đại diện</label>
                 <div className="h-40 w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-50 relative flex items-center justify-center">
                   {tenantAvatarUrl ? (
                     <>

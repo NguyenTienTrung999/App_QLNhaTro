@@ -127,12 +127,14 @@ def alter_schema():
 
         print("Executing ALTER TABLE statements...")
 
-        # Alter table statements to match latest schema
         alterations = [
             # Zones
             ("ALTER TABLE zones MODIFY COLUMN image_url LONGTEXT", "Modified zones.image_url to LONGTEXT"),
             ("ALTER TABLE zones ADD COLUMN address VARCHAR(255) NULL", "Added address to zones"),
             ("ALTER TABLE zones ADD COLUMN manager_phone VARCHAR(50) NULL", "Added manager_phone to zones"),
+            ("ALTER TABLE zones ADD COLUMN owner_id VARCHAR(36) NULL", "Added owner_id to zones"),
+            ("UPDATE zones SET owner_id = 'admin-uuid-fixed' WHERE owner_id IS NULL", "Updated existing zones with default admin owner_id"),
+            ("ALTER TABLE zones ADD CONSTRAINT fk_zones_owner FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE SET NULL", "Added foreign key constraint for zones.owner_id"),
             # Rooms
             ("ALTER TABLE rooms ADD COLUMN image_url LONGTEXT NULL", "Added image_url to rooms"),
             # Tenants
@@ -143,7 +145,18 @@ def alter_schema():
             ("ALTER TABLE notifications MODIFY COLUMN id VARCHAR(64)", "Modified notifications.id to VARCHAR(64)"),
             # Invoices (Inflow / Debt management)
             ("ALTER TABLE invoices ADD COLUMN amount_paid DECIMAL(12, 2) DEFAULT 0.00", "Added amount_paid to invoices"),
-            ("ALTER TABLE invoices ADD COLUMN old_debt DECIMAL(12, 2) DEFAULT 0.00", "Added old_debt to invoices")
+            ("ALTER TABLE invoices ADD COLUMN old_debt DECIMAL(12, 2) DEFAULT 0.00", "Added old_debt to invoices"),
+            # Expenses & Services owner_id
+            ("ALTER TABLE expenses ADD COLUMN owner_id VARCHAR(36) NULL", "Added owner_id to expenses"),
+            ("UPDATE expenses SET owner_id = 'admin-uuid-fixed' WHERE owner_id IS NULL", "Updated existing expenses with default admin owner_id"),
+            ("ALTER TABLE expenses ADD CONSTRAINT fk_expenses_owner FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE SET NULL", "Added foreign key constraint for expenses.owner_id"),
+            ("ALTER TABLE services ADD COLUMN owner_id VARCHAR(36) NULL", "Added owner_id to services"),
+            ("UPDATE services SET owner_id = 'admin-uuid-fixed' WHERE owner_id IS NULL", "Updated existing services with default admin owner_id"),
+            ("ALTER TABLE services ADD CONSTRAINT fk_services_owner FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE SET NULL", "Added foreign key constraint for services.owner_id"),
+            # Accounts owner_id
+            ("ALTER TABLE accounts ADD COLUMN owner_id VARCHAR(36) NULL", "Added owner_id to accounts"),
+            ("UPDATE accounts SET owner_id = 'admin-uuid-fixed' WHERE owner_id IS NULL AND id != 'admin-uuid-fixed' AND role != 'admin'", "Updated existing accounts with default admin owner_id"),
+            ("ALTER TABLE accounts ADD CONSTRAINT fk_accounts_owner FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE SET NULL", "Added foreign key constraint for accounts.owner_id")
         ]
 
         for sql, msg in alterations:

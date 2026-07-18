@@ -40,9 +40,28 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
   const [loading, setLoading] = useState(true)
   const [hoveredPoint, setHoveredPoint] = useState<{ x: number; y: number; val: number; label: string } | null>(null)
   const [allExpenses, setAllExpenses] = useState<any[]>([])
+  const [appName, setAppName] = useState('Hương Xuân')
 
   // Modal State
   const [activeModal, setActiveModal] = useState<'room' | 'zone' | 'tenant' | null>(null)
+
+  useEffect(() => {
+    function updateAppName() {
+      const saved = localStorage.getItem('app_system_settings')
+      const savedOwner = localStorage.getItem('app_system_settings_owner')
+      const session = JSON.parse(localStorage.getItem('ql_nhatro_session') || '{}')
+      if (saved && savedOwner === session.user?.id) {
+        try {
+          const s = JSON.parse(saved)
+          if (s.appName) { setAppName(s.appName); return }
+        } catch (e) {}
+      }
+      setAppName('Hương Xuân')
+    }
+    updateAppName()
+    window.addEventListener('system-settings-changed', updateAppName)
+    return () => window.removeEventListener('system-settings-changed', updateAppName)
+  }, [])
 
   // Helper to list all months between start and end (YYYY-MM)
   function getMonthsInRange(start: string, end: string) {
@@ -212,6 +231,8 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
 
   useEffect(() => {
     loadDashboardData()
+    window.addEventListener('refresh-active-view', loadDashboardData)
+    return () => window.removeEventListener('refresh-active-view', loadDashboardData)
   }, [loadDashboardData])
 
   const getCustomRevenue = () => {
@@ -436,39 +457,42 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
 
 
   return (
-    <div className="space-y-8 animate-fadeIn">
+    <div className="space-y-4 md:space-y-8 animate-fadeIn">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#E1E2EC] pb-6">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
         <div>
-          <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight font-sans">Bảng điều khiển</h2>
-          <p className="text-[#49454F] text-sm mt-1">Tổng quan hoạt động kinh doanh nhà trọ Hương Xuân</p>
+          <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight font-sans">Bảng điều khiển</h2>
+          <p className="text-[#49454F] text-xs md:text-sm mt-0.5">Tổng quan hoạt động kinh doanh nhà trọ {appName}</p>
         </div>
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="grid grid-cols-3 md:flex items-center gap-2 w-full md:w-auto">
           {/* Action 1: Thêm phòng (Màu xanh dương nhạt secondary) */}
           <button 
             onClick={() => setActiveModal('room')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#4EA8DE] hover:bg-[#4EA8DE]/90 text-white rounded-full text-sm font-bold shadow-sm transition-all"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-[#4EA8DE] hover:bg-[#4EA8DE]/90 text-white rounded-xl text-xs md:text-sm font-bold shadow-xs transition-all w-full md:w-auto"
           >
-            <Home className="h-4 w-4" />
-            + Phòng
+            <Home className="h-4 w-4 shrink-0" />
+            <span className="md:hidden">Phòng</span>
+            <span className="hidden md:inline">Thêm phòng</span>
           </button>
           
           {/* Action 2: Thêm khu vực (Màu xanh dương đậm primary) */}
           <button 
             onClick={() => setActiveModal('zone')}
-            className="flex items-center gap-2 px-2.5 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-full text-sm font-bold shadow-sm transition-all"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs md:text-sm font-bold shadow-xs transition-all w-full md:w-auto"
           >
-            <Building className="h-4 w-4" />
-            + Khu vực
+            <Building className="h-4 w-4 shrink-0" />
+            <span className="md:hidden">Khu vực</span>
+            <span className="hidden md:inline">Thêm khu vực</span>
           </button>
 
           {/* Action 3: Thêm khách thuê (Màu xanh lá emerald) */}
           <button 
             onClick={() => setActiveModal('tenant')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-sm font-bold shadow-sm transition-all"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs md:text-sm font-bold shadow-xs transition-all w-full md:w-auto"
           >
-            <UserPlus className="h-4 w-4" />
-            + Khách thuê
+            <UserPlus className="h-4 w-4 shrink-0" />
+            <span className="md:hidden">Khách</span>
+            <span className="hidden md:inline">Thêm khách thuê</span>
           </button>
         </div>
       </div>
@@ -647,10 +671,10 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
               <div className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-2xl space-y-1">
                 <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider">Doanh thu thực thu (THU VÀO)</span>
-                <p className="text-lg font-black text-emerald-700 font-mono">+{activeStats.revenue.toLocaleString('vi-VN')} đ</p>
+                <p className="text-base md:text-lg font-black text-emerald-700 font-mono">+{activeStats.revenue.toLocaleString('vi-VN')} đ</p>
                 <div className="text-[9px] text-slate-500 font-semibold space-y-0.5 mt-1 border-t border-emerald-100/50 pt-1">
                   <div className="flex justify-between"><span>Đúng kỳ:</span> <span>{activeStats.collectedOnTime.toLocaleString('vi-VN')} đ</span></div>
                   <div className="flex justify-between"><span>Thu nợ cũ:</span> <span>{activeStats.collectedDebt.toLocaleString('vi-VN')} đ</span></div>
@@ -659,19 +683,19 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
 
               <div className="p-4 bg-rose-50/50 border border-rose-100 rounded-2xl space-y-1">
                 <span className="text-[10px] text-rose-800 font-bold uppercase tracking-wider">Tổng chi phí (CHI RA)</span>
-                <p className="text-lg font-black text-rose-700 font-mono">-{activeStats.outflow.toLocaleString('vi-VN')} đ</p>
+                <p className="text-base md:text-lg font-black text-rose-700 font-mono">-{activeStats.outflow.toLocaleString('vi-VN')} đ</p>
                 <p className="text-[9px] text-slate-400 font-medium">Chi bảo trì phòng và vận hành cố định</p>
               </div>
 
               <div className="p-4 bg-amber-50/50 border border-amber-100 rounded-2xl space-y-1">
                 <span className="text-[10px] text-amber-800 font-bold uppercase tracking-wider">Công nợ đọng chưa thu</span>
-                <p className="text-lg font-black text-amber-700 font-mono">{activeStats.debt.toLocaleString('vi-VN')} đ</p>
+                <p className="text-base md:text-lg font-black text-amber-700 font-mono">{activeStats.debt.toLocaleString('vi-VN')} đ</p>
                 <p className="text-[9px] text-slate-400 font-medium">Tiền phòng còn thiếu của các hóa đơn</p>
               </div>
 
               <div className="p-4 bg-[#1D3557]/5 border border-[#1D3557]/10 rounded-2xl space-y-1">
                 <span className="text-[10px] text-[#1D3557] font-bold uppercase tracking-wider">Lợi nhuận thực tế thu được</span>
-                <p className={`text-lg font-black font-mono ${activeStats.profit >= 0 ? 'text-[#1D3557]' : 'text-rose-600'}`}>
+                <p className={`text-base md:text-lg font-black font-mono ${activeStats.profit >= 0 ? 'text-[#1D3557]' : 'text-rose-600'}`}>
                   {activeStats.profit.toLocaleString('vi-VN')} đ
                 </p>
                 <p className="text-[9px] text-slate-400 font-medium">Doanh thu thu vào trừ chi phí thực chi</p>
@@ -698,12 +722,12 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
             </div>
             
             {/* Period toggles - M3 Pill shape tab bar */}
-            <div className="flex bg-[#F3F4FD] p-1 rounded-full text-xs font-bold w-full sm:w-auto shrink-0 border border-[#E1E2EC]/40">
+            <div className="grid grid-cols-3 md:flex bg-[#F3F4FD] p-1 rounded-full text-xs font-bold w-full md:w-auto shrink-0 border border-[#E1E2EC]/40">
               {(['month', 'year', 'custom'] as const).map((p) => (
                 <button
                   key={p}
                   onClick={() => setRevenuePeriod(p)}
-                  className={`px-4 py-1.5 rounded-full text-center transition-all ${
+                  className={`px-2 md:px-4 py-1.5 rounded-full text-center transition-all ${
                     revenuePeriod === p
                       ? 'bg-[#1D3557] text-white shadow-sm'
                       : 'text-[#49454F] hover:text-[#1C1B1F]'
@@ -777,9 +801,9 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
           )}
           
           {/* Custom SVG Line Chart */}
-          <div className="min-h-[18rem] h-auto w-full flex flex-col items-center justify-center bg-[#F8F9FF] rounded-[20px] p-4 border border-[#E1E2EC]/55">
+          <div className="h-52 md:h-72 w-full flex flex-col items-center justify-center bg-[#F8F9FF] rounded-[20px] p-2.5 border border-[#E1E2EC]/55">
             <div className="flex-1 w-full relative">
-               <svg viewBox="0 0 500 190" className="w-full h-full">
+               <svg viewBox="0 0 500 190" className="w-full h-full" preserveAspectRatio="none">
                  {/* Grid Lines */}
                  <line x1="50" y1="35" x2="480" y2="35" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
                  <line x1="50" y1="92.5" x2="480" y2="92.5" stroke="#E1E2EC" strokeWidth="0.8" strokeDasharray="3 3" />
@@ -927,25 +951,25 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
           <h4 className="font-bold text-lg text-[#1C1B1F]">Tình trạng thanh toán tháng này</h4>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm text-[#49454F]">
+          <table className="w-full border-collapse text-left text-sm text-[#49454F] min-w-[600px]">
             <thead className="bg-[#F3F4FD] text-[#1C1B1F] font-bold border-b border-[#E1E2EC]">
               <tr>
-                <th className="px-6 py-4">Phòng</th>
-                <th className="px-6 py-4">Khách thuê</th>
-                <th className="px-6 py-4">Số tiền</th>
-                <th className="px-6 py-4">Kỳ hóa đơn</th>
-                <th className="px-6 py-4">Trạng thái</th>
+                <th className="px-6 py-4 whitespace-nowrap">Phòng</th>
+                <th className="px-6 py-4 whitespace-nowrap">Khách thuê</th>
+                <th className="px-6 py-4 whitespace-nowrap">Số tiền</th>
+                <th className="px-6 py-4 whitespace-nowrap">Kỳ hóa đơn</th>
+                <th className="px-6 py-4 whitespace-nowrap">Trạng thái</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E1E2EC]">
               {recentPayments.length > 0 ? (
                 recentPayments.map((inv) => (
                   <tr key={inv.id} className="hover:bg-[#F3F4FD]/40 transition-colors">
-                    <td className="px-6 py-4 font-bold text-[#1C1B1F]">{inv.rooms?.name || 'P.N/A'}</td>
-                    <td className="px-6 py-4 font-medium">{inv.tenants?.full_name || 'Khách vãng lai'}</td>
-                    <td className="px-6 py-4 font-mono font-bold text-[#1D3557]">{Number(inv.total_amount).toLocaleString('vi-VN')}đ</td>
-                    <td className="px-6 py-4 font-mono font-semibold">{inv.billing_month}</td>
-                    <td className="px-6 py-4">
+                    <td className="px-6 py-4 font-bold text-[#1C1B1F] whitespace-nowrap">{inv.rooms?.name || 'P.N/A'}</td>
+                    <td className="px-6 py-4 font-medium whitespace-nowrap">{inv.tenants?.full_name || 'Khách vãng lai'}</td>
+                    <td className="px-6 py-4 font-mono font-bold text-[#1D3557] whitespace-nowrap">{Number(inv.total_amount).toLocaleString('vi-VN')}đ</td>
+                    <td className="px-6 py-4 font-mono font-semibold whitespace-nowrap">{inv.billing_month}</td>
+                    <td className="px-6 py-4 whitespace-nowrap">
                       <span
                         className={`inline-flex px-3 py-1 rounded-full text-xs font-bold ${
                           inv.status === 'paid'
@@ -959,15 +983,9 @@ export const DashboardView: React.FC<DashboardViewProps> = () => {
                   </tr>
                 ))
               ) : (
-                <tr className="hover:bg-[#F3F4FD]/40 transition-colors">
-                  <td className="px-6 py-4 font-bold text-[#1C1B1F]">P.101</td>
-                  <td className="px-6 py-4 font-medium">Trần Thị Bích</td>
-                  <td className="px-6 py-4 font-mono font-bold text-[#1D3557]">3.200.000đ</td>
-                  <td className="px-6 py-4 font-mono font-semibold">06/2023</td>
-                  <td className="px-6 py-4">
-                    <span className="inline-flex px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      Đã thu
-                    </span>
+                <tr>
+                  <td colSpan={5} className="px-6 py-8 text-center text-xs italic text-slate-400">
+                    Chưa có hóa đơn thanh toán nào trong kỳ này.
                   </td>
                 </tr>
               )}

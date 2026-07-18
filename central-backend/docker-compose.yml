@@ -1,0 +1,53 @@
+version: '3.8'
+
+services:
+  # === Central Backend Server ===
+  central-backend:
+    build: .
+    container_name: nhatro-central-backend
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=${DATABASE_URL}
+      - SUPABASE_ACCESS_TOKEN=${SUPABASE_ACCESS_TOKEN}
+      - SUPABASE_ORGANIZATION_ID=${SUPABASE_ORGANIZATION_ID}
+      - TENANT_DB_PASSWORD=${TENANT_DB_PASSWORD}
+      - SUPABASE_REGION=${SUPABASE_REGION:-ap-southeast-1}
+      - JWT_SECRET=${JWT_SECRET}
+      - ADMIN_API_KEY=${ADMIN_API_KEY}
+    depends_on:
+      central-db:
+        condition: service_healthy
+    networks:
+      - nhatro-network
+
+  # === Central Database (PostgreSQL) ===
+  central-db:
+    image: postgres:16-alpine
+    container_name: nhatro-central-db
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=nhatro_central
+      - POSTGRES_USER=nhatro_admin
+      - POSTGRES_PASSWORD=${CENTRAL_DB_PASSWORD:-Chang3Th1s!}
+    volumes:
+      - central-db-data:/var/lib/postgresql/data
+      - ./src/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nhatro_admin -d nhatro_central"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nhatro-network
+
+volumes:
+  central-db-data:
+
+networks:
+  nhatro-network:
+    driver: bridge

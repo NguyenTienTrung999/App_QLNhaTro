@@ -27,11 +27,14 @@ export const AdminAccountsView: React.FC = () => {
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [staffName, setStaffName] = useState('')
+  const [staffEmail, setStaffEmail] = useState('')
   const [selectedZoneId, setSelectedZoneId] = useState('')
   const [formRole, setFormRole] = useState<'staff' | 'admin'>('staff')
   const [adminUsername, setAdminUsername] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
+
+  const isCloudMode = localStorage.getItem('app_db_mode') === 'supabase'
 
   // Confirmation Modal State
   const [confirmModal, setConfirmModal] = useState<{
@@ -50,8 +53,25 @@ export const AdminAccountsView: React.FC = () => {
   async function loadData() {
     setLoading(true)
     try {
-      const { data: accs } = await supabase.from('accounts').select('*').order('created_at', { ascending: false })
-      setAccounts(accs || [])
+      if (isCloudMode) {
+        const { data: profiles } = await supabase.from('app_profiles').select('*')
+        const staffFromProfiles = (profiles || []).map((p: any) => ({
+          id: p.id, username: p.email, password: '',
+          role: p.role || 'admin', target_id: p.target_id || null,
+          display_name: p.display_name || p.email, created_at: p.created_at,
+        }))
+        const { data: allFromAccounts } = await supabase.from('accounts').select('*').order('created_at', { ascending: false })
+        const merged = [...staffFromProfiles]
+        for (const acc of (allFromAccounts || [])) {
+          if (!merged.find(m => m.id === acc.id || m.username === acc.username)) {
+            merged.push(acc)
+          }
+        }
+        setAccounts(merged)
+      } else {
+        const { data: accs } = await supabase.from('accounts').select('*').order('created_at', { ascending: false })
+        setAccounts(accs || [])
+      }
 
       const { data: zs } = await supabase.from('zones').select('id, name')
       setZones(zs || [])
@@ -64,6 +84,8 @@ export const AdminAccountsView: React.FC = () => {
 
   useEffect(() => {
     loadData()
+    window.addEventListener('refresh-active-view', loadData)
+    return () => window.removeEventListener('refresh-active-view', loadData)
   }, [])
 
   function removeVietnameseAccents(str: string): string {
@@ -110,7 +132,7 @@ export const AdminAccountsView: React.FC = () => {
         const zone = zones.find(z => z.id === selectedZoneId)
         const zoneClean = zone ? removeVietnameseAccents(zone.name) : 'khu'
         const nameClean = removeVietnameseAccents(staffName)
-        username = `nhanvien${zoneClean}${nameClean}`
+        username = isCloudMode ? staffEmail.trim() : `nhanvien${zoneClean}${nameClean}`
         displayName = `NV ${staffName} (${zone?.name})`
         targetId = selectedZoneId
       } else {
@@ -118,38 +140,56 @@ export const AdminAccountsView: React.FC = () => {
         displayName = staffName.trim()
       }
 
-      // Check if username already exists
-      const { data: existing } = await supabase
-        .from('accounts')
-        .select('id')
-        .eq('username', username)
-        .limit(1)
-        .maybeSingle()
-      
-      if (existing) {
-        setFormError('Tên đăng nhập này đã tồn tại! Vui lòng chọn tên đăng nhập khác.')
-        setSubmitting(false)
-        return
-      }
+      if (isCloudMode) {
+        const defaultPassword = '123456'
+        const sessionObj = JSON.parse(localStorage.getItem('ql_nhatro_session') || '{}')
+        const currentAdminId = sessionObj.user?.id || null
+        const { error } = await supabase.from('accounts').insert({
+          id: `acc-${formRole}-${Date.now()}`,
+          username, password: defaultPassword, role: formRole,
+          target_id: targetId, display_name: displayName, owner_id: currentAdminId,
+        })
+        if (error) throw error
+      } else {
+        // Check if username already exists
+        const { data: existing } = await supabase
+          .from('accounts')
+          .select('id')
+          .eq('username', username)
+          .limit(1)
+          .maybeSingle()
+        
+        if (existing) {
+          setFormError('Tên đăng nhập này đã tồn tại! Vui lòng chọn tên đăng nhập khác.')
+          setSubmitting(false)
+          return
+        }
 
-      const payload = {
-        id: `acc-${formRole}-${Date.now()}`,
-        username: username,
-        password: '123456',
-        role: formRole,
-        target_id: targetId,
-        display_name: displayName
-      }
+        const sessionObj = JSON.parse(localStorage.getItem('ql_nhatro_session') || '{}')
+        const currentAdminId = sessionObj.user?.id || null
 
-      const { error } = await supabase.from('accounts').insert(payload)
-      if (error) throw error
+        const payload = {
+          id: `acc-${formRole}-${Date.now()}`,
+          username: username,
+          password: '123456',
+          role: formRole,
+          target_id: targetId,
+          display_name: displayName,
+          owner_id: currentAdminId
+        }
+
+        const { error } = await supabase.from('accounts').insert(payload)
+        if (error) throw error
+      }
 
       setIsModalOpen(false)
       setStaffName('')
+      setStaffEmail('')
       setAdminUsername('')
       setSelectedZoneId('')
       setFormRole('staff')
       await loadData()
+      window.dispatchEvent(new Event('refresh-active-view'))
 
       setConfirmModal({
         isOpen: true,
@@ -175,6 +215,7 @@ export const AdminAccountsView: React.FC = () => {
           const { error } = await supabase.from('accounts').delete().eq('id', id)
           if (error) throw error
           await loadData()
+          window.dispatchEvent(new Event('refresh-active-view'))
           setConfirmModal({
             isOpen: true,
             title: 'Đã xóa',
@@ -197,12 +238,10 @@ export const AdminAccountsView: React.FC = () => {
       type: 'warning',
       onConfirm: async () => {
         try {
-          const { error } = await supabase
-            .from('accounts')
-            .update({ password: defaultPassword })
-            .eq('id', acc.id)
+          const { error } = await supabase.from('accounts').update({ password: defaultPassword }).eq('id', acc.id)
           if (error) throw error
           await loadData()
+          window.dispatchEvent(new Event('refresh-active-view'))
           setConfirmModal({
             isOpen: true,
             title: 'Thành công',
@@ -228,37 +267,39 @@ export const AdminAccountsView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
         <div>
-          <h2 className="text-xl font-extrabold text-[#1D3557]">Quản lý tài khoản truy cập</h2>
-          <p className="text-xs text-slate-500 font-medium">Danh sách tài khoản hệ thống của Admin, Nhân viên khu vực và Khách thuê phòng.</p>
+          <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý tài khoản truy cập</h2>
+          <p className="text-xs md:text-sm text-slate-500 mt-0.5">Danh sách tài khoản hệ thống của Admin, Nhân viên khu vực và Khách thuê phòng.</p>
         </div>
         <button
           onClick={() => {
             setFormError('')
+            setStaffEmail('')
             setIsModalOpen(true)
           }}
-          className="flex items-center gap-1.5 px-6 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs font-bold transition-all shadow-md shrink-0 whitespace-nowrap"
+          className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs md:text-sm font-bold transition-all w-full md:w-auto shrink-0 whitespace-nowrap"
         >
-          <Plus className="h-4 w-4" />
-          Thêm tài khoản mới
+          <Plus className="h-4 w-4 shrink-0" />
+          <span className="md:hidden">Thêm tài khoản</span>
+          <span className="hidden md:inline">Thêm tài khoản mới</span>
         </button>
       </div>
 
       {/* Filter and search bar */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/40 flex flex-col md:flex-row gap-4 items-center justify-between shadow-sm">
-        <div className="relative w-full md:w-80">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+      <div className="bg-white p-4 rounded-3xl border border-slate-200/40 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between shadow-sm">
+        <div className="relative w-full sm:max-w-xs">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Tìm theo tên hiển thị, tên đăng nhập..."
-            className="w-full pl-10 pr-4 py-2 border border-slate-100 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
+            placeholder="Tìm theo tên, tài khoản..."
+            className="w-full pl-9 pr-4 py-2 border border-slate-100 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800"
           />
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto w-full md:w-auto shrink-0 scrollbar-none">
+        <div className="flex gap-1.5 overflow-x-auto w-full sm:w-auto shrink-0 pb-1 sm:pb-0 select-none scrollbar-none">
           {[
             { id: 'all', label: 'Tất cả' },
             { id: 'admin', label: 'Admin' },
@@ -268,7 +309,7 @@ export const AdminAccountsView: React.FC = () => {
             <button
               key={role.id}
               onClick={() => setRoleFilter(role.id)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all border whitespace-nowrap shrink-0 ${
+              className={`px-3 py-2 rounded-xl text-[10px] md:text-xs font-bold transition-all border whitespace-nowrap shrink-0 ${
                 roleFilter === role.id
                   ? 'bg-[#1D3557] text-white border-[#1D3557]'
                   : 'bg-white text-slate-600 border-slate-200/40 hover:bg-slate-50'
@@ -292,14 +333,35 @@ export const AdminAccountsView: React.FC = () => {
             Không tìm thấy tài khoản nào khớp với bộ lọc.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <div 
+            className="overflow-x-auto cursor-grab active:cursor-grabbing select-none"
+            onMouseDown={(e) => {
+              const container = e.currentTarget;
+              const startX = e.pageX - container.offsetLeft;
+              const scrollLeft = container.scrollLeft;
+              
+              const handleMouseMove = (moveEvent: MouseEvent) => {
+                const x = moveEvent.pageX - container.offsetLeft;
+                const walk = (x - startX) * 1.5;
+                container.scrollLeft = scrollLeft - walk;
+              };
+              
+              const handleMouseUp = () => {
+                document.removeEventListener('mousemove', handleMouseMove);
+                document.removeEventListener('mouseup', handleMouseUp);
+              };
+              
+              document.addEventListener('mousemove', handleMouseMove);
+              document.addEventListener('mouseup', handleMouseUp);
+            }}
+          >
+            <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-bold text-slate-500 uppercase bg-slate-50/80">
-                  <th className="py-3 px-6">Tên hiển thị</th>
-                  <th className="py-3 px-6">Tên đăng nhập (Username)</th>
-                  <th className="py-3 px-6">Vai trò</th>
-                  <th className="py-3 px-6 text-center">Hành động</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Tên hiển thị</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Tên đăng nhập (Username)</th>
+                  <th className="py-3.5 px-6 whitespace-nowrap">Vai trò</th>
+                  <th className="py-3.5 px-6 text-center whitespace-nowrap">Hành động</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
@@ -307,9 +369,9 @@ export const AdminAccountsView: React.FC = () => {
                   const isAdmin = acc.role === 'admin'
                   return (
                     <tr key={acc.id} className="hover:bg-slate-50/50">
-                      <td className="py-4 px-6 font-bold text-[#1D3557]">{acc.display_name || 'Hệ thống'}</td>
-                      <td className="py-4 px-6 font-mono font-bold text-slate-800">{acc.username}</td>
-                      <td className="py-4 px-6">
+                      <td className="py-4 px-6 font-bold text-[#1D3557] whitespace-nowrap">{acc.display_name || 'Hệ thống'}</td>
+                      <td className="py-4 px-6 font-mono font-bold text-slate-800 whitespace-nowrap">{acc.username}</td>
+                      <td className="py-4 px-6 whitespace-nowrap">
                         <span className={`px-2.5 py-1 rounded-lg text-[9px] font-bold uppercase tracking-wider ${
                           acc.role === 'admin' 
                             ? 'bg-rose-50 text-rose-700' 
@@ -320,7 +382,7 @@ export const AdminAccountsView: React.FC = () => {
                           {acc.role === 'admin' ? 'Admin' : acc.role === 'staff' ? 'Nhân viên' : 'Khách thuê'}
                         </span>
                       </td>
-                      <td className="py-4 px-6 text-center">
+                      <td className="py-4 px-6 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-2">
                           <button
                             onClick={() => handleResetPassword(acc)}
@@ -407,6 +469,20 @@ export const AdminAccountsView: React.FC = () => {
                 />
               </div>
 
+              {isCloudMode && formRole === 'staff' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-600">Email nhân viên *</label>
+                  <input
+                    type="email"
+                    required
+                    value={staffEmail}
+                    onChange={(e) => setStaffEmail(e.target.value)}
+                    placeholder="nhanvien@email.com"
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-semibold"
+                  />
+                </div>
+              )}
+
               {formRole === 'staff' ? (
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-600">Khu vực bàn giao quản lý *</label>
@@ -439,10 +515,17 @@ export const AdminAccountsView: React.FC = () => {
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-150 space-y-1.5 text-[10px] text-slate-500 font-medium">
                 <p className="font-bold uppercase text-slate-600">Thông tin mặc định của tài khoản:</p>
                 {formRole === 'staff' ? (
-                  <>
-                    <p>• Tên đăng nhập: <span className="font-bold text-slate-700">nhanvien + (tên khu) + (tên nhân viên)</span> (viết liền không dấu)</p>
-                    <p>• Mật khẩu mặc định: <span className="font-bold text-slate-700">123456</span></p>
-                  </>
+                  isCloudMode ? (
+                    <>
+                      <p>• Tên đăng nhập: <span className="font-bold text-slate-700">email bạn nhập ở trên</span></p>
+                      <p>• Mật khẩu mặc định: <span className="font-bold text-slate-700">123456</span></p>
+                    </>
+                  ) : (
+                    <>
+                      <p>• Tên đăng nhập: <span className="font-bold text-slate-700">nhanvien + (tên khu) + (tên nhân viên)</span> (viết liền không dấu)</p>
+                      <p>• Mật khẩu mặc định: <span className="font-bold text-slate-700">123456</span></p>
+                    </>
+                  )
                 ) : (
                   <>
                     <p>• Tên đăng nhập: <span className="font-bold text-slate-700">tên đăng nhập bạn nhập ở trên</span></p>

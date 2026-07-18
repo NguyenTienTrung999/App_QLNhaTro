@@ -7,12 +7,18 @@ interface Room {
   name: string
   rent_price: number
   status: string
+  zone_id?: string
+  zones?: {
+    id: string
+    name: string
+  }
 }
 
 interface Tenant {
   id: string
   full_name: string
   phone: string
+  room_id?: string
 }
 
 interface Contract {
@@ -55,6 +61,8 @@ export const ContractsView: React.FC = () => {
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create')
   const [editingContractId, setEditingContractId] = useState<string | null>(null)
   
+  const [zones, setZones] = useState<{ id: string; name: string }[]>([])
+  const [selectedZoneId, setSelectedZoneId] = useState('')
   const [selectedRoomId, setSelectedRoomId] = useState('')
   const [selectedTenantId, setSelectedTenantId] = useState('')
   const [startDate, setStartDate] = useState('')
@@ -85,11 +93,28 @@ export const ContractsView: React.FC = () => {
   async function loadData() {
     setLoading(true)
     try {
-      const { data: roomsData } = await supabase.from('rooms').select('id, name, rent_price, status')
+      const { data: zonesData } = await supabase.from('zones').select('id, name')
+      setZones(zonesData || [])
+
+      const { data: roomsData } = await supabase.from('rooms').select('id, name, rent_price, status, zone_id')
       setRooms(roomsData || [])
 
+      // Fetch tenants and their active contract details (to resolve their current room_id if any)
       const { data: tenantsData } = await supabase.from('tenants').select('id, full_name, phone')
-      setTenants(tenantsData || [])
+      
+      const { data: activeContracts } = await supabase
+        .from('contracts')
+        .select('tenant_id, room_id')
+        .eq('status', 'active')
+
+      const mappedTenants = (tenantsData || []).map(t => {
+        const matchingContract = (activeContracts || []).find(c => c.tenant_id === t.id)
+        return {
+          ...t,
+          room_id: matchingContract ? matchingContract.room_id : undefined
+        }
+      })
+      setTenants(mappedTenants)
 
       const { data: contractsData } = await supabase
         .from('contracts')
@@ -125,9 +150,23 @@ export const ContractsView: React.FC = () => {
   const handleOpenCreateModal = () => {
     setModalMode('create')
     setEditingContractId(null)
-    const firstAvailableRoom = rooms.find(r => r.status === 'available')
-    setSelectedRoomId(firstAvailableRoom ? firstAvailableRoom.id : '')
-    setSelectedTenantId(tenants.length > 0 ? tenants[0].id : '')
+    
+    // Find rooms that have tenants but do not currently have an active contract
+    const eligibleRoom = rooms.find(r => {
+      const hasTenants = tenants.some(t => t.room_id === r.id)
+      const hasActiveContract = contracts.some(c => c.room_id === r.id && c.status === 'active')
+      return hasTenants && !hasActiveContract
+    })
+
+    if (eligibleRoom) {
+      setSelectedZoneId(eligibleRoom.zone_id || '')
+      setSelectedRoomId(eligibleRoom.id)
+    } else {
+      setSelectedZoneId(zones.length > 0 ? zones[0].id : '')
+      setSelectedRoomId('')
+    }
+    
+    setSelectedTenantId('')
     
     const today = new Date()
     const todayStr = today.toISOString().split('T')[0]
@@ -147,6 +186,10 @@ export const ContractsView: React.FC = () => {
   const handleOpenEditModal = (contract: Contract) => {
     setModalMode('edit')
     setEditingContractId(contract.id)
+    
+    // Retrieve zone corresponding to room
+    const matchingRoom = rooms.find(r => r.id === contract.room_id)
+    setSelectedZoneId(matchingRoom ? matchingRoom.zone_id || '' : '')
     setSelectedRoomId(contract.room_id || '')
     setSelectedTenantId(contract.tenant_id || '')
     setStartDate(contract.start_date)
@@ -262,6 +305,7 @@ export const ContractsView: React.FC = () => {
 
       setIsModalOpen(false)
       await loadData()
+      window.dispatchEvent(new Event('refresh-active-view'))
       
       setConfirmModal({
         isOpen: true,
@@ -297,6 +341,7 @@ export const ContractsView: React.FC = () => {
           if (error) throw error
           await supabase.from('rooms').update({ status: 'available' }).eq('id', contract.room_id)
           await loadData()
+          window.dispatchEvent(new Event('refresh-active-view'))
           
           setConfirmModal({
             isOpen: true,
@@ -335,6 +380,7 @@ export const ContractsView: React.FC = () => {
           
           await supabase.from('rooms').update({ status: 'available' }).eq('id', roomId)
           await loadData()
+          window.dispatchEvent(new Event('refresh-active-view'))
           setSelectedContractId(null)
           
           setConfirmModal({
@@ -360,29 +406,51 @@ export const ContractsView: React.FC = () => {
     })
   }
 
+  const todayStr = new Date().toISOString().split('T')[0]
+  const oneMonthFromNow = new Date()
+  oneMonthFromNow.setDate(oneMonthFromNow.getDate() + 30)
+  const oneMonthFromNowStr = oneMonthFromNow.toISOString().split('T')[0]
+
   const filteredContracts = contracts.filter(c => {
     const matchSearch = 
       (c.rooms?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (c.tenants?.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (c.tenants?.phone || '').includes(searchTerm)
     
-    if (statusFilter === 'all') return matchSearch
-    return matchSearch && c.status === statusFilter
+    if (!matchSearch) return false
+
+    if (statusFilter === 'all') return true
+    if (statusFilter === 'active') {
+      // Active and NOT expired
+      return c.status === 'active' && c.end_date >= todayStr
+    }
+    if (statusFilter === 'expiring') {
+      // Active and expiring within 30 days
+      return c.status === 'active' && c.end_date >= todayStr && c.end_date <= oneMonthFromNowStr
+    }
+    if (statusFilter === 'expired') {
+      // Active and end_date has passed
+      return c.status === 'active' && c.end_date < todayStr
+    }
+    if (statusFilter === 'inactive') {
+      return c.status === 'inactive'
+    }
+    return true
   })
 
   const totalCount = contracts.length
-  const activeCount = contracts.filter(c => c.status === 'active').length
+  const activeCount = contracts.filter(c => c.status === 'active' && c.end_date >= todayStr).length
   const inactiveCount = contracts.filter(c => c.status === 'inactive').length
-
-  const todayStr = new Date().toISOString().split('T')[0]
-  const oneMonthFromNow = new Date()
-  oneMonthFromNow.setDate(oneMonthFromNow.getDate() + 30)
-  const oneMonthFromNowStr = oneMonthFromNow.toISOString().split('T')[0]
 
   const expiringSoonCount = contracts.filter(c => 
     c.status === 'active' && 
     c.end_date >= todayStr && 
     c.end_date <= oneMonthFromNowStr
+  ).length
+
+  const expiredCount = contracts.filter(c => 
+    c.status === 'active' && 
+    c.end_date < todayStr
   ).length
 
   const currentContract = contracts.find(c => c.id === selectedContractId)
@@ -415,16 +483,18 @@ export const ContractsView: React.FC = () => {
                   Chi tiết Hợp đồng
                 </span>
               </nav>
-              <div className="flex items-center gap-3">
-                <button 
-                  onClick={() => setSelectedContractId(null)}
-                  className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors"
-                  title="Quay lại"
-                >
-                  <ArrowLeft className="h-5 w-5" />
-                </button>
-                <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Hợp đồng Phòng {currentContract.rooms?.name}</h2>
-                <span className={`inline-flex px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border ${
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex items-center gap-2">
+                  <button 
+                    onClick={() => setSelectedContractId(null)}
+                    className="p-1 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors"
+                    title="Quay lại"
+                  >
+                    <ArrowLeft className="h-4.5 w-4.5" />
+                  </button>
+                  <h2 className="text-lg md:text-3xl font-extrabold text-[#1D3557] tracking-tight truncate">Hợp đồng Phòng {currentContract.rooms?.name}</h2>
+                </div>
+                <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border w-fit ${
                   currentContract.status === 'active'
                     ? 'bg-sky-50 text-[#4EA8DE] border-sky-200'
                     : 'bg-slate-50 text-slate-500 border-slate-200'
@@ -432,31 +502,32 @@ export const ContractsView: React.FC = () => {
                   {currentContract.status === 'active' ? 'Đang hoạt động' : 'Đã thanh lý'}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1 font-semibold">Mã hợp đồng: #HD-{currentContract.id.slice(0, 8).toUpperCase()}</p>
+              <p className="text-[10px] text-slate-400 mt-0.5 font-semibold">Mã hợp đồng: #HD-{currentContract.id.slice(0, 8).toUpperCase()}</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto mt-4 md:mt-0">
               <button 
                 onClick={() => handleOpenEditModal(currentContract)}
-                className="flex items-center gap-2 px-5 py-2.5 bg-white border border-slate-200 hover:border-slate-300 text-slate-700 font-semibold text-sm rounded-xl transition-all shadow-sm"
+                className="flex items-center justify-center gap-1.5 px-4 py-2 bg-white border border-slate-200 hover:border-slate-300 text-slate-700 font-semibold text-xs rounded-xl transition-all shadow-sm"
               >
-                <Edit2 className="h-4 w-4" />
-                Chỉnh sửa hợp đồng
+                <Edit2 className="h-4 w-4 shrink-0" />
+                <span>Chỉnh sửa</span>
               </button>
               {currentContract.status === 'active' && (
                 <button 
                   onClick={() => handleTerminateContract(currentContract)}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-rose-50 border border-rose-200 hover:bg-rose-100/50 text-rose-600 font-semibold text-sm rounded-xl transition-all"
+                  className="flex items-center justify-center gap-1.5 px-4 py-2 bg-rose-50 border border-rose-200 hover:bg-rose-100/50 text-rose-600 font-semibold text-xs rounded-xl transition-all"
                 >
-                  <Ban className="h-4 w-4" />
-                  Thanh lý hợp đồng
+                  <Ban className="h-4 w-4 shrink-0" />
+                  <span>Thanh lý</span>
                 </button>
               )}
               <button 
                 onClick={() => handleDeleteContract(currentContract.id, currentContract.room_id)}
-                className="p-2.5 text-slate-400 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition-colors"
+                className="flex items-center justify-center gap-1.5 px-4 py-2 bg-white border border-rose-200 hover:border-rose-300 text-rose-600 hover:bg-rose-50 font-semibold text-xs rounded-xl transition-all shadow-sm"
                 title="Xóa vĩnh viễn"
               >
-                <Trash2 className="h-5 w-5" />
+                <Trash2 className="h-4 w-4 shrink-0" />
+                <span>Xóa bỏ</span>
               </button>
             </div>
           </div>
@@ -557,107 +628,132 @@ export const ContractsView: React.FC = () => {
         // ================= MAIN CONTRACTS LIST VIEW =================
         <div className="space-y-8 animate-fadeIn">
           {/* Header */}
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-[#E1E2EC] pb-4 md:pb-6">
             <div>
-              <h2 className="text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Hợp đồng</h2>
-              <p className="text-slate-500 mt-1">Danh sách hồ sơ pháp lý, tiền cọc và thời hạn thuê trọ</p>
+              <h2 className="text-xl md:text-3xl font-extrabold text-[#1D3557] tracking-tight">Quản lý Hợp đồng</h2>
+              <p className="text-xs md:text-sm text-slate-500 mt-0.5">Danh sách hồ sơ pháp lý, tiền cọc và thời hạn thuê trọ</p>
             </div>
             <button 
               onClick={handleOpenCreateModal}
-              className="flex items-center gap-2 px-4 py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-sm font-semibold transition-all duration-200"
+              className="flex items-center justify-center gap-1.5 px-3 py-2 md:px-5 md:py-2.5 bg-[#1D3557] hover:bg-[#1D3557]/90 text-white rounded-xl text-xs md:text-sm font-bold transition-all duration-200 w-full md:w-auto"
             >
-              <Plus className="h-4 w-4" />
-              Tạo hợp đồng mới
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="md:hidden">Tạo hợp đồng</span>
+              <span className="hidden md:inline">Tạo hợp đồng mới</span>
             </button>
           </div>
 
           {/* Stats Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-6">
+            <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Tổng hợp đồng</span>
-                <span className="text-2xl font-black text-slate-800 mt-1 block">{totalCount}</span>
+                <span className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Tổng hợp đồng</span>
+                <span className="text-lg md:text-2xl font-black text-slate-800 mt-1 block">{totalCount}</span>
               </div>
-              <div className="p-3 bg-slate-50 rounded-xl text-slate-500">
-                <FileText className="h-6 w-6" />
+              <div className="p-2 md:p-3 bg-slate-50 rounded-xl text-slate-500 shrink-0">
+                <FileText className="h-5 w-5 md:h-6 md:w-6" />
               </div>
             </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+            <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold text-[#4EA8DE] uppercase tracking-widest block">Đang hoạt động</span>
-                <span className="text-2xl font-black text-[#4EA8DE] mt-1 block">{activeCount}</span>
+                <span className="text-[9px] md:text-[10px] font-bold text-[#4EA8DE] uppercase tracking-widest block">Đang hoạt động</span>
+                <span className="text-lg md:text-2xl font-black text-[#4EA8DE] mt-1 block">{activeCount}</span>
               </div>
-              <div className="p-3 bg-sky-50 rounded-xl text-[#4EA8DE]">
-                <ShieldCheck className="h-6 w-6" />
+              <div className="p-2 md:p-3 bg-sky-50 rounded-xl text-[#4EA8DE] shrink-0">
+                <ShieldCheck className="h-5 w-5 md:h-6 md:w-6" />
               </div>
             </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+            <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold text-amber-500 uppercase tracking-widest block">Sắp hết hạn (30 ngày)</span>
-                <span className="text-2xl font-black text-amber-500 mt-1 block">{expiringSoonCount}</span>
+                <span className="text-[9px] md:text-[10px] font-bold text-amber-500 uppercase tracking-widest block">Sắp hết hạn</span>
+                <span className="text-lg md:text-2xl font-black text-amber-500 mt-1 block">{expiringSoonCount}</span>
               </div>
-              <div className="p-3 bg-amber-50 rounded-xl text-amber-500">
-                <Calendar className="h-6 w-6" />
+              <div className="p-2 md:p-3 bg-amber-50 rounded-xl text-amber-500 shrink-0">
+                <Calendar className="h-5 w-5 md:h-6 md:w-6" />
               </div>
             </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+            <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Đã thanh lý</span>
-                <span className="text-2xl font-black text-slate-500 mt-1 block">{inactiveCount}</span>
+                <span className="text-[9px] md:text-[10px] font-bold text-rose-500 uppercase tracking-widest block">Đã hết hạn</span>
+                <span className="text-lg md:text-2xl font-black text-rose-500 mt-1 block">{expiredCount}</span>
               </div>
-              <div className="p-3 bg-slate-100 rounded-xl text-slate-400">
-                <Ban className="h-6 w-6" />
+              <div className="p-2 md:p-3 bg-rose-50 rounded-xl text-rose-500 shrink-0">
+                <AlertCircle className="h-5 w-5 md:h-6 md:w-6" />
+              </div>
+            </div>
+            <div className="bg-white p-3.5 md:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+              <div>
+                <span className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Đã thanh lý</span>
+                <span className="text-lg md:text-2xl font-black text-slate-500 mt-1 block">{inactiveCount}</span>
+              </div>
+              <div className="p-2 md:p-3 bg-slate-100 rounded-xl text-slate-400 shrink-0">
+                <Ban className="h-5 w-5 md:h-6 md:w-6" />
               </div>
             </div>
           </div>
 
           {/* Filters and Search */}
-          <div className="flex items-center gap-4 bg-white p-4 rounded-xl border border-slate-200/80 shadow-[0_5px_15px_rgba(0,0,0,0.01)]">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-white p-3 md:p-4 rounded-xl border border-slate-200/80 shadow-[0_5px_15px_rgba(0,0,0,0.01)]">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type="text"
-                placeholder="Tìm kiếm hợp đồng theo tên phòng, họ tên khách thuê, số điện thoại..."
+                placeholder="Tìm kiếm hợp đồng theo phòng, khách..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-slate-200/80 rounded-lg text-sm focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] transition-all bg-slate-50/30"
+                className="w-full pl-10 pr-4 py-2 border border-slate-200/80 rounded-lg text-xs focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] transition-all bg-slate-50/30"
               />
             </div>
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <button 
-                onClick={() => setStatusFilter('all')}
-                className={`px-3.5 py-2 rounded-lg transition-colors ${statusFilter === 'all' ? 'bg-[#1D3557] text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider hidden md:inline">Trạng thái:</span>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 bg-white focus:outline-none focus:border-[#4EA8DE] focus:ring-1 focus:ring-[#4EA8DE] transition-all"
               >
-                Tất cả
-              </button>
-              <button 
-                onClick={() => setStatusFilter('active')}
-                className={`px-3.5 py-2 rounded-lg transition-colors ${statusFilter === 'active' ? 'bg-[#1D3557] text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
-              >
-                Đang hiệu lực
-              </button>
-              <button 
-                onClick={() => setStatusFilter('inactive')}
-                className={`px-3.5 py-2 rounded-lg transition-colors ${statusFilter === 'inactive' ? 'bg-[#1D3557] text-white' : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
-              >
-                Đã thanh lý
-              </button>
+                <option value="all">Tất cả ({totalCount})</option>
+                <option value="active">Đang hiệu lực ({activeCount})</option>
+                <option value="expiring">Sắp hết hạn ({expiringSoonCount})</option>
+                <option value="expired">Đã hết hạn ({expiredCount})</option>
+                <option value="inactive">Đã thanh lý ({inactiveCount})</option>
+              </select>
             </div>
           </div>
 
           {/* Table Container */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm text-slate-600">
+            <div 
+              className="overflow-x-auto cursor-grab active:cursor-grabbing select-none"
+              onMouseDown={(e) => {
+                const container = e.currentTarget;
+                const startX = e.pageX - container.offsetLeft;
+                const scrollLeft = container.scrollLeft;
+                
+                const handleMouseMove = (moveEvent: MouseEvent) => {
+                  const x = moveEvent.pageX - container.offsetLeft;
+                  const walk = (x - startX) * 1.5;
+                  container.scrollLeft = scrollLeft - walk;
+                };
+                
+                const handleMouseUp = () => {
+                  document.removeEventListener('mousemove', handleMouseMove);
+                  document.removeEventListener('mouseup', handleMouseUp);
+                };
+                
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', handleMouseUp);
+              }}
+            >
+              <table className="w-full text-left text-sm text-slate-600 min-w-[850px]">
                 <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100">
                   <tr>
-                    <th className="px-6 py-4">Phòng</th>
-                    <th className="px-6 py-4">Họ tên khách thuê</th>
-                    <th className="px-6 py-4">Ngày bắt đầu</th>
-                    <th className="px-6 py-4">Ngày kết thúc</th>
-                    <th className="px-6 py-4">Tiền đặt cọc</th>
-                    <th className="px-6 py-4">Trạng thái</th>
-                    <th className="px-6 py-4 text-right">Thao tác</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Phòng</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Họ tên khách thuê</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Ngày bắt đầu</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Ngày kết thúc</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Tiền đặt cọc</th>
+                    <th className="px-6 py-4 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-6 py-4 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -668,25 +764,52 @@ export const ContractsView: React.FC = () => {
                   ) : filteredContracts.length > 0 ? (
                     filteredContracts.map((contract) => (
                       <tr key={contract.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 whitespace-nowrap">
                           <span className="px-2 py-1 bg-slate-50 rounded-lg border border-slate-100 text-slate-700 font-semibold font-mono">
                             Phòng {contract.rooms?.name || 'N/A'}
                           </span>
                         </td>
-                        <td className="px-6 py-4 font-semibold text-slate-800">{contract.tenants?.full_name || 'N/A'}</td>
-                        <td className="px-6 py-4 font-mono text-slate-500">{formatVietnameseDate(contract.start_date)}</td>
-                        <td className="px-6 py-4 font-mono text-slate-500">{formatVietnameseDate(contract.end_date)}</td>
-                        <td className="px-6 py-4 font-mono font-semibold text-slate-800">
+                        <td className="px-6 py-4 font-semibold text-slate-800 whitespace-nowrap">{contract.tenants?.full_name || 'N/A'}</td>
+                        <td className="px-6 py-4 font-mono text-slate-500 whitespace-nowrap">{formatVietnameseDate(contract.start_date)}</td>
+                        <td className="px-6 py-4 font-mono text-slate-500 whitespace-nowrap">{formatVietnameseDate(contract.end_date)}</td>
+                        <td className="px-6 py-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
                           {Number(contract.deposit || 0).toLocaleString('vi-VN')}đ
                         </td>
-                        <td className="px-6 py-4">
-                          <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
-                            contract.status === 'active' ? 'bg-sky-50 text-[#4EA8DE]' : 'bg-slate-100 text-slate-500'
-                          }`}>
-                            {contract.status === 'active' ? 'Đang hiệu lực' : 'Đã thanh lý'}
-                          </span>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {(() => {
+                            if (contract.status === 'inactive') {
+                              return (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">
+                                  Đã thanh lý
+                                </span>
+                              )
+                            }
+                            
+                            const isExpired = contract.end_date < todayStr
+                            const isExpiring = contract.end_date >= todayStr && contract.end_date <= oneMonthFromNowStr
+                            
+                            if (isExpired) {
+                              return (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-500 border border-rose-100">
+                                  Đã hết hạn
+                                </span>
+                              )
+                            }
+                            if (isExpiring) {
+                              return (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-600 border border-amber-200">
+                                  Sắp hết hạn
+                                </span>
+                              )
+                            }
+                            return (
+                              <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-[#4EA8DE] border border-sky-100">
+                                Đang hiệu lực
+                              </span>
+                            )
+                          })()}
                         </td>
-                        <td className="px-6 py-4 text-right space-x-2">
+                        <td className="px-6 py-4 text-right space-x-2 whitespace-nowrap">
                           <button 
                             onClick={() => setSelectedContractId(contract.id)}
                             className="p-1.5 text-slate-400 hover:text-[#1D3557] rounded-lg hover:bg-slate-50 transition-colors"
@@ -745,47 +868,112 @@ export const ContractsView: React.FC = () => {
                 </div>
               )}
 
+              {/* Zone Choice */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Chọn Khu vực</label>
+                <select
+                  required
+                  value={selectedZoneId}
+                  onChange={(e) => {
+                    const zoneId = e.target.value
+                    setSelectedZoneId(zoneId)
+                    // Find rooms matching zone that have tenants and do not have an active contract
+                    const matchingRooms = rooms.filter(r => r.zone_id === zoneId)
+                    const eligibleRooms = matchingRooms.filter(r => {
+                      const hasTenants = tenants.some(t => t.room_id === r.id)
+                      const hasActiveContract = contracts.some(c => c.room_id === r.id && c.status === 'active')
+                      return hasTenants && !hasActiveContract
+                    })
+                    
+                    if (eligibleRooms.length > 0) {
+                      setSelectedRoomId(eligibleRooms[0].id)
+                    } else if (matchingRooms.length > 0) {
+                      setSelectedRoomId(matchingRooms[0].id) // Fallback to any room in zone
+                    } else {
+                      setSelectedRoomId('')
+                    }
+                    setSelectedTenantId('')
+                  }}
+                  className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-semibold"
+                >
+                  <option value="" disabled>-- Chọn khu vực --</option>
+                  {zones.map(z => (
+                    <option key={z.id} value={z.id}>{z.name}</option>
+                  ))}
+                </select>
+              </div>
+
               {/* Room Choice */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Chọn Phòng trọ</label>
                 <select
                   required
                   value={selectedRoomId}
-                  onChange={(e) => setSelectedRoomId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedRoomId(e.target.value)
+                    setSelectedTenantId('') // Reset tenant choice to select from newly selected room
+                  }}
                   className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-semibold"
                 >
                   <option value="" disabled>-- Chọn một phòng --</option>
-                  {rooms.map(r => {
-                    const isAvailable = r.status === 'available'
-                    const isSelected = r.id === selectedRoomId
-                    if (!isAvailable && !isSelected && modalMode === 'edit') return null
-                    return (
-                      <option key={r.id} value={r.id}>
-                        Phòng {r.name} - {Number(r.rent_price).toLocaleString('vi-VN')}đ ({isAvailable ? 'Trống' : 'Đang thuê'})
-                      </option>
-                    )
-                  })}
+                  {rooms
+                    .filter(r => r.zone_id === selectedZoneId)
+                    .filter(r => {
+                      // Only show rooms with tenants and without active contract, except the current editing room
+                      const hasTenants = tenants.some(t => t.room_id === r.id)
+                      const hasActiveContract = contracts.some(c => c.room_id === r.id && c.status === 'active')
+                      const isCurrentEditing = r.id === selectedRoomId
+                      return (hasTenants && !hasActiveContract) || isCurrentEditing
+                    })
+                    .map(r => {
+                      const isAvailable = r.status === 'available'
+                      const isSelected = r.id === selectedRoomId
+                      if (!isAvailable && !isSelected && modalMode === 'edit') return null
+                      return (
+                        <option key={r.id} value={r.id}>
+                          Phòng {r.name} - {Number(r.rent_price).toLocaleString('vi-VN')}đ ({isAvailable ? 'Trống' : 'Đang thuê'})
+                        </option>
+                      )
+                    })}
                 </select>
               </div>
 
               {/* Tenant Choice */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Chọn Khách thuê đại diện</label>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Chọn Khách thuê đại diện ký hợp đồng</label>
                 <select
                   required
                   value={selectedTenantId}
                   onChange={(e) => setSelectedTenantId(e.target.value)}
                   className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-semibold"
                 >
-                  <option value="" disabled>-- Chọn khách thuê --</option>
-                  {tenants.map(t => (
-                    <option key={t.id} value={t.id}>{t.full_name} ({t.phone})</option>
-                  ))}
+                  <option value="" disabled>-- Chọn khách thuê thuộc phòng --</option>
+                  {tenants
+                    .filter(t => {
+                      // Only show tenants belonging to selected room
+                      if (!selectedRoomId) return false
+                      return t.room_id === selectedRoomId
+                    })
+                    .map(t => (
+                      <option key={t.id} value={t.id}>{t.full_name} ({t.phone})</option>
+                    ))}
+                  
+                  {/* Fallback to all tenants if no tenants exist in that room yet, or if it is a vacant room */}
+                  {tenants.filter(t => selectedRoomId && t.room_id === selectedRoomId).length === 0 && (
+                    <>
+                      <option value="" disabled className="text-slate-400">--- Danh sách khách thuê hệ thống (Chưa gán phòng) ---</option>
+                      {tenants
+                        .filter(t => !t.room_id) // Only show unassigned tenants
+                        .map(t => (
+                          <option key={t.id} value={t.id}>{t.full_name} ({t.phone}) - Chưa có phòng</option>
+                        ))}
+                    </>
+                  )}
                 </select>
               </div>
 
               {/* Date pickers */}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Ngày bắt đầu</label>
                   <input
@@ -805,6 +993,30 @@ export const ContractsView: React.FC = () => {
                     onChange={(e) => setEndDate(e.target.value)}
                     className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#4EA8DE] bg-slate-50/30 text-slate-800 font-mono"
                   />
+                  {/* Quick extension shortcuts */}
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    {[
+                      { label: '+3t', value: 3 },
+                      { label: '+6t', value: 6 },
+                      { label: '+1 năm', value: 12 },
+                      { label: '+2 năm', value: 24 }
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          const base = endDate ? new Date(endDate) : new Date()
+                          if (isNaN(base.getTime())) return
+                          const newD = new Date(base)
+                          newD.setMonth(newD.getMonth() + opt.value)
+                          setEndDate(newD.toISOString().split('T')[0])
+                        }}
+                        className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100/80 border border-sky-100 text-[#4EA8DE] text-[10px] font-bold rounded-lg transition-all"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

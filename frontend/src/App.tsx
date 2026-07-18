@@ -8,14 +8,15 @@ import { TenantsView } from './components/views/TenantsView'
 import { ContractsView } from './components/views/ContractsView'
 import { ServicesView } from './components/views/ServicesView'
 import { DebtsManagementView } from './components/views/DebtsManagementView'
-import { AuthView } from './components/views/AuthView'
+import { TenantLoginView } from './components/views/TenantLoginView'
 import { NotificationsView } from './components/views/NotificationsView'
 import { TenantPortalView } from './components/views/TenantPortalView'
-import { LandlordMessagesView } from './components/views/LandlordMessagesView'
 import { AdminAccountsView } from './components/views/AdminAccountsView'
 import { ExpensesView } from './components/views/ExpensesView'
 import { SettingsView } from './components/views/SettingsView'
 import { Check, AlertCircle } from 'lucide-react'
+import { initSupabaseClient, setDynamicClient } from './lib/supabaseClient'
+import { restoreDynamicClient, getDynamicClient } from './lib/supabaseMultiTenant'
 
 interface AppNotification {
   id: string
@@ -37,6 +38,7 @@ function App() {
   const [session, setSession] = useState<any | null>(null)
   const [activeTab, setActiveTab] = useState('dashboard')
   const [billingTenantId, setBillingTenantId] = useState<string | null>(null)
+  const [highlightInvoiceId, setHighlightInvoiceId] = useState<string | null>(null)
 
   const [confirmModal, setConfirmModal] = useState<{
     isOpen: boolean
@@ -255,14 +257,62 @@ function App() {
   }
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    async function init() {
+      await initSupabaseClient()
+      const restored = await restoreDynamicClient()
+      if (restored) {
+        const dc = getDynamicClient()
+        if (dc) {
+          setDynamicClient(dc)
+
+          // Gán JWT lên dynamic client để auth.uid() hoạt động với RLS
+          const sessionData = localStorage.getItem('ql_nhatro_session')
+          if (sessionData) {
+            try {
+              const parsed = JSON.parse(sessionData)
+              if (parsed.access_token && parsed.refresh_token) {
+                await dc.auth.setSession({
+                  access_token: parsed.access_token,
+                  refresh_token: parsed.refresh_token,
+                })
+              }
+            } catch {}
+          }
+        }
+      }
+
+      // Ưu tiên session từ multi-tenant login
+      const saved = localStorage.getItem('ql_nhatro_session')
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved)
+          if (parsed?.access_token) {
+            setSession(parsed)
+            return
+          }
+        } catch {}
+      }
+
+      const { data: { session } } = await supabase.auth.getSession()
       setSession(session)
-    })
+    }
+    init()
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: any, session: any) => {
-      setSession(session)
+    } = supabase.auth.onAuthStateChange((_event: any, _session: any) => {
+      // Khi realSupabase fire event, ưu tiên session trong ql_nhatro_session
+      const saved = localStorage.getItem('ql_nhatro_session')
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved)
+          if (parsed?.access_token) {
+            setSession(parsed)
+            return
+          }
+        } catch {}
+      }
+      setSession(_session)
     })
 
     return () => subscription.unsubscribe()
@@ -293,13 +343,13 @@ function App() {
         return (
           <DebtsManagementView 
             preselectedTenantId={billingTenantId} 
-            onClearPreselected={() => setBillingTenantId(null)} 
+            onClearPreselected={() => setBillingTenantId(null)}
+            preselectedInvoiceId={highlightInvoiceId}
+            onClearInvoice={() => setHighlightInvoiceId(null)}
           />
         )
       case 'expenses':
         return <ExpensesView />
-      case 'messages':
-        return <LandlordMessagesView />
       case 'accounts':
         return <AdminAccountsView />
       case 'settings':
@@ -311,6 +361,10 @@ function App() {
             setNotifications={setNotifications}
             onUndo={handleUndo}
             onNavigate={setActiveTab}
+            onViewInvoice={(invoiceId) => {
+              setHighlightInvoiceId(invoiceId)
+              setActiveTab('debts')
+            }}
           />
         )
       default:
@@ -319,14 +373,19 @@ function App() {
   }
 
   if (!session) {
-    return <AuthView />
+    return <TenantLoginView onLoginSuccess={() => {
+    const saved = localStorage.getItem('ql_nhatro_session')
+    if (saved) {
+      try { setSession(JSON.parse(saved)) } catch {}
+    }
+  }} />
   }
 
   // If logged in as tenant, render the Tenant Portal
   if (session.user?.user_metadata?.role === 'tenant') {
     return (
       <TenantPortalView 
-        tenantId={session.user.id} 
+        tenantId={session.user.user_metadata?.targetId || session.user.id} 
         tenantName={session.user.user_metadata?.full_name || 'Khách thuê'} 
         onSignOut={async () => {
           await supabase.auth.signOut()
@@ -344,6 +403,10 @@ function App() {
         notifications={notifications}
         setNotifications={setNotifications}
         handleUndo={handleUndo}
+        onViewInvoice={(invoiceId: string) => {
+          setHighlightInvoiceId(invoiceId)
+          setActiveTab('debts')
+        }}
       >
         {renderContent()}
       </AppLayout>
